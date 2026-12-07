@@ -1,0 +1,107 @@
+const DEFAULT_API_BASE_URL = "http://127.0.0.1:8000/api";
+
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL?.trim() || DEFAULT_API_BASE_URL
+).replace(/\/+$/, "");
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly detail: unknown;
+
+  constructor(message: string, status: number, detail: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export class ApiTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`The request timed out after ${timeoutMs} ms.`);
+    this.name = "ApiTimeoutError";
+  }
+}
+
+export interface RequestOptions extends RequestInit {
+  timeoutMs?: number;
+}
+
+function errorMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.flatMap((item) => {
+      if (typeof item === "object" && item !== null && "msg" in item) {
+        return typeof item.msg === "string" ? [item.msg] : [];
+      }
+      return [];
+    });
+    if (messages.length) return messages.join(" ");
+  }
+  return fallback;
+}
+
+async function readError(response: Response): Promise<ApiError> {
+  let detail: unknown;
+  try {
+    const payload: unknown = await response.json();
+    detail =
+      typeof payload === "object" && payload !== null && "detail" in payload
+        ? payload.detail
+        : payload;
+  } catch {
+    detail = response.statusText;
+  }
+  return new ApiError(
+    errorMessage(detail, `Request failed with status ${response.status}.`),
+    response.status,
+    detail,
+  );
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  const { timeoutMs = 30_000, headers: suppliedHeaders, body, signal, ...init } =
+    options;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const abortFromCaller = () => controller.abort(signal?.reason);
+
+  if (signal?.aborted) abortFromCaller();
+  else signal?.addEventListener("abort", abortFromCaller, { once: true });
+
+  const headers = new Headers(suppliedHeaders);
+  const isFormData = body instanceof FormData;
+  if (body !== undefined && !isFormData && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  headers.set("Accept", "application/json");
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/${path.replace(/^\/+/, "")}`, {
+      ...init,
+      body,
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) throw await readError(response);
+    if (response.status === 204) return undefined as T;
+    return (await response.json()) as T;
+  } catch (error) {
+    if (timedOut) throw new ApiTimeoutError(timeoutMs);
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", abortFromCaller);
+  }
+}
+
+export function jsonBody(value: unknown): string {
+  return JSON.stringify(value);
+}

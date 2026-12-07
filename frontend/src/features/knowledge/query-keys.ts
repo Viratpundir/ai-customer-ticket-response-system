@@ -1,0 +1,15 @@
+export const knowledgeQueryKeys = {
+  all: ["knowledge"] as const,
+  list: ["knowledge", "documents"] as const,
+  detail: (documentId: number) => ["knowledge", "document", documentId] as const,
+  chunks: (documentId: number) => ["knowledge", "chunks", documentId] as const,
+  processing: (documentId: number) => ["knowledge", "process", documentId] as const,
+  embeddings: (documentId: number) => ["knowledge", "embeddings", documentId] as const,
+  embeddingRuns: (documentId: number) => ["knowledge", "embedding-runs", documentId] as const,
+  embedding: (documentId: number) => ["knowledge", "embed", documentId] as const,
+  embeddingOutcome: (documentId: number) => ["knowledge", "embedding-outcome", documentId] as const,
+  index: ["dashboard", "vector-index-status"] as const,
+  indexOperation: ["knowledge", "index-operation"] as const,
+  indexOutcome: ["knowledge", "index-outcome"] as const,
+  searchConfiguration: ["knowledge", "search-configuration"] as const,
+};

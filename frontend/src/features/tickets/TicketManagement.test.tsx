@@ -1,0 +1,1189 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TicketsPage } from "@/features/tickets/TicketsPage";
+import { TicketCreateForm } from "@/features/tickets/TicketCreateForm";
+import { TicketDetailPage } from "@/features/tickets/TicketDetailPage";
+import { AIResponsePage } from "@/features/tickets/AIResponsePage";
+import {
+  classifyTicket,
+  createTicket,
+  deleteTicket,
+  generateTicketResponseDraft,
+  generateTicketSolution,
+  getMLSolutionPrediction,
+  getTicket,
+  listTickets,
+  predictTicketPriority,
+  predictMLSolution,
+  submitFinalResponse,
+  updateTicket,
+} from "@/services/tickets";
+import { generateRagResponse, getRAGContextPolicy } from "@/services/rag";
+import { ApiError } from "@/services/api";
+import {
+  getTicketFieldValues,
+  listDynamicFields,
+  updateTicketFieldValues,
+} from "@/services/fields";
+import { ticketQueryKeys } from "@/features/tickets/query-keys";
+import type {
+  DynamicField,
+  MLSolutionPrediction,
+  Ticket,
+  TicketFieldValue,
+  TicketFieldValuesRead,
+  TicketListResponse,
+  TicketRAGGenerationResponse,
+} from "@/types/api";
+
+vi.mock("@/services/tickets", () => ({
+  listTickets: vi.fn(),
+  createTicket: vi.fn(),
+  updateTicket: vi.fn(),
+  deleteTicket: vi.fn(),
+  classifyTicket: vi.fn(),
+  predictTicketPriority: vi.fn(),
+  generateTicketSolution: vi.fn(),
+  getMLSolutionPrediction: vi.fn(),
+  getTicket: vi.fn(),
+  predictMLSolution: vi.fn(),
+  generateTicketResponseDraft: vi.fn(),
+  submitFinalResponse: vi.fn(),
+}));
+vi.mock("@/services/rag", () => ({ generateRagResponse: vi.fn(), getRAGContextPolicy: vi.fn() }));
+vi.mock("@/services/fields", () => ({
+  listDynamicFields: vi.fn(),
+  getTicketFieldValues: vi.fn(),
+  updateTicketFieldValues: vi.fn(),
+}));
+
+function makeTicket(id: number, overrides: Partial<Ticket> = {}): Ticket {
+  return {
+    id,
+    ticket_number: `TKT-${String(id).padStart(6, "0")}`,
+    customer_name: `Customer ${id}`,
+    subject: `Support request ${id}`,
+    description: `Description for ticket ${id}`,
+    category: "technical_issue",
+    priority: "medium",
+    predicted_solution: null,
+    generated_response: null,
+    final_response: null,
+    status: "open",
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+    review_token: "a".repeat(64),
+    ...overrides,
+  };
+}
+
+function makeList(
+  tickets: Ticket[],
+  total = tickets.length,
+  skip = 0,
+  limit = 20,
+): TicketListResponse {
+  return { tickets, total, skip, limit };
+}
+
+const regionField: DynamicField = {
+  id: 8,
+  field_name: "service_region",
+  field_label: "Service region",
+  field_type: "dropdown",
+  required: true,
+  options: ["north", "south"],
+  default_value: null,
+  placeholder: null,
+  description: null,
+  is_active: true,
+  display_order: 1,
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+};
+
+function makeTicketFieldValue(value: string): TicketFieldValue {
+  return {
+    field_id: regionField.id,
+    field_name: regionField.field_name,
+    field_label: regionField.field_label,
+    field_type: regionField.field_type,
+    field_value: value,
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  };
+}
+
+function makeFieldValues(ticketId: number, values: TicketFieldValue[] = []): TicketFieldValuesRead {
+  return { ticket_id: ticketId, custom_fields: values };
+}
+
+function makeRagResponse(
+  ticketId: number,
+  overrides: Partial<TicketRAGGenerationResponse> = {},
+): TicketRAGGenerationResponse {
+  return {
+    rag_run: {
+      id: 501,
+      ticket_id: ticketId,
+      top_k: 5,
+      retrieval_threshold: null,
+      retrieval_sufficient: true,
+      human_investigation_recommended: false,
+      status: "completed",
+      embedding_duration_ms: 12,
+      retrieval_duration_ms: 18,
+      generation_duration_ms: 40,
+      total_duration_ms: 70,
+      created_at: "2026-12-01T10:01:00Z",
+      completed_at: "2026-12-01T10:01:01Z",
+      sources: [
+        {
+          id: 701,
+          rag_run_id: 501,
+          chunk_id: 81,
+          document_id: 41,
+          document_filename: "support-guide.md",
+          page_number: 3,
+          chunk_index: 2,
+          rank: 1,
+          similarity_score: 0.73421,
+          included_in_prompt: true,
+          created_at: "2026-12-01T10:01:00Z",
+        },
+        {
+          id: 702,
+          rag_run_id: 501,
+          chunk_id: 82,
+          document_id: 42,
+          document_filename: "other-guide.txt",
+          page_number: null,
+          chunk_index: 0,
+          rank: 2,
+          similarity_score: 0.42,
+          included_in_prompt: false,
+          created_at: "2026-12-01T10:01:00Z",
+        },
+      ],
+    },
+    generated_response: "Please restart the fictional service and reply if the issue continues.",
+    retrieval_assessment: "results_available",
+    evidence_assessment: "available_for_review",
+    source_references: ["S1"],
+    source_attributions: [
+      { source_id: "S1", source_record_id: 701, included_in_prompt: true },
+      { source_id: "S2", source_record_id: 702, included_in_prompt: false },
+    ],
+    ...overrides,
+  };
+}
+
+function makeMLPrediction(ticketId: number, overrides: Partial<MLSolutionPrediction> = {}): MLSolutionPrediction {
+  return {
+    id: 1, ticket_id: ticketId, predicted_solution: "Use the official password-reset flow.",
+    model_name: "local-tfidf", model_version: "1", prediction_method: "tfidf_cosine",
+    dataset_version: "synthetic-v1", dataset_sha256: "test-hash", similarity: 0.72,
+    similarity_threshold: 0.25, abstained: false, matched_example_ids: ["reset-01"],
+    created_at: "2026-12-01T10:01:00Z", matches_current_input: true, is_current_suggestion: true,
+    ...overrides,
+  };
+}
+
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function renderTickets(queryClient = createQueryClient()) {
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/tickets"]}>
+          <Routes><Route path="/tickets" element={<TicketsPage />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+function renderCreateForm(fields: DynamicField[] = [], queryClient = createQueryClient()) {
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/tickets/new"]}>
+          <Routes>
+            <Route path="/tickets/new" element={<TicketCreateForm fields={fields} />} />
+            <Route path="/tickets/:ticketId" element={<CreatedTicketRoute />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+function CreatedTicketRoute() {
+  const { ticketId } = useParams();
+  return <p>Created ticket route {ticketId}</p>;
+}
+
+function renderTicketDetail(
+  ticketId: number,
+  queryClient = createQueryClient(),
+  ticket?: Ticket,
+) {
+  if (ticket) vi.mocked(getTicket).mockResolvedValue(ticket);
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter
+          initialEntries={[
+            { pathname: `/tickets/${ticketId}`, state: ticket ? { ticket } : null },
+          ]}
+        >
+          <Routes>
+            <Route path="/tickets/:ticketId" element={<TicketDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(listTickets).mockResolvedValue(makeList([]));
+  vi.mocked(getMLSolutionPrediction).mockResolvedValue(null);
+  vi.mocked(getRAGContextPolicy).mockResolvedValue({ allowed_dynamic_field_names: ["service_region"] });
+  vi.mocked(getTicket).mockRejectedValue(new ApiError("Ticket not found", 404, null));
+  vi.mocked(createTicket).mockImplementation(async (payload) => makeTicket(44, payload));
+  vi.mocked(updateTicket).mockImplementation(async (ticketId, payload) =>
+    makeTicket(ticketId, payload),
+  );
+  vi.mocked(deleteTicket).mockResolvedValue(undefined);
+  vi.mocked(listDynamicFields).mockResolvedValue([]);
+  vi.mocked(getTicketFieldValues).mockImplementation(async (ticketId) => makeFieldValues(ticketId));
+  vi.mocked(updateTicketFieldValues).mockImplementation(async (ticketId, payload) =>
+    makeFieldValues(ticketId, Object.entries(payload.custom_fields).map(([field_name, field_value]) => ({
+      ...makeTicketFieldValue(typeof field_value === "string" ? field_value : ""),
+      field_name,
+      field_value: field_value ?? "",
+    }))),
+  );
+});
+
+afterEach(() => cleanup());
+
+describe("ticket list", () => {
+  it("loads real list data and paginates with skip/limit", async () => {
+    const first = makeTicket(1);
+    const secondPageTicket = makeTicket(21);
+    vi.mocked(listTickets).mockImplementation(async (skip, limit) =>
+      skip === 0
+        ? makeList([first], 21, skip, limit)
+        : makeList([secondPageTicket], 21, skip, limit),
+    );
+    const user = userEvent.setup();
+    renderTickets();
+
+    expect(await screen.findByText("TKT-000001")).toBeInTheDocument();
+    expect(screen.getByText("21 total tickets")).toBeInTheDocument();
+    expect(listTickets).toHaveBeenLastCalledWith(0, 20, expect.anything());
+
+    await user.click(screen.getByRole("button", { name: "Next ticket page" }));
+
+    expect(await screen.findByText("TKT-000021")).toBeInTheDocument();
+    expect(listTickets).toHaveBeenLastCalledWith(20, 20, expect.anything());
+  });
+
+  it("submits search and filters to the backend and resets pagination", async () => {
+    vi.mocked(listTickets).mockResolvedValue(makeList([], 0));
+    const user = userEvent.setup();
+    renderTickets();
+    await screen.findByText("No tickets yet");
+    await user.type(screen.getByLabelText("Search tickets"), "VPN");
+    expect(listTickets).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Submit ticket search" }));
+    await waitFor(() => expect(listTickets).toHaveBeenLastCalledWith(0, 20, expect.anything(), { search: "VPN" }));
+    expect(await screen.findByText("No matching tickets")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Filter ticket status"), "open");
+    await user.selectOptions(screen.getByLabelText("Filter ticket priority"), "high");
+    await user.selectOptions(screen.getByLabelText("Sort tickets"), "priority_high");
+    await waitFor(() => expect(listTickets).toHaveBeenLastCalledWith(0, 20, expect.anything(), { search: "VPN", status: "open", priority: "high", sort: "priority_high" }));
+  });
+
+  it("supports page size 100 without exceeding the backend maximum", async () => {
+    const user = userEvent.setup();
+    renderTickets();
+
+    await screen.findByText("No tickets yet");
+    await user.selectOptions(screen.getByLabelText("Rows per page"), "100");
+
+    await waitFor(() => expect(listTickets).toHaveBeenLastCalledWith(0, 100, expect.anything()));
+  });
+
+  it("shows an empty state and retries a failed request", async () => {
+    vi.mocked(listTickets)
+      .mockRejectedValueOnce(new Error("Ticket API unavailable"))
+      .mockResolvedValueOnce(makeList([], 0));
+    const user = userEvent.setup();
+    renderTickets();
+
+    expect(await screen.findByText("Ticket list unavailable")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("No tickets yet")).toBeInTheDocument();
+    expect(listTickets).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirms deletion before calling the API and refreshes the total", async () => {
+    const ticket = makeTicket(4);
+    vi.mocked(listTickets)
+      .mockResolvedValueOnce(makeList([ticket], 1))
+      .mockResolvedValue(makeList([], 0));
+    const user = userEvent.setup();
+    renderTickets();
+
+    await screen.findByText(ticket.ticket_number);
+    await user.click(screen.getByRole("button", { name: `Delete ${ticket.ticket_number}` }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/permanently deletes/)).toBeInTheDocument();
+    expect(deleteTicket).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete ticket" }));
+
+    expect(await screen.findByText("No tickets yet")).toBeInTheDocument();
+    expect(deleteTicket).toHaveBeenCalledWith(ticket.id);
+    expect(listTickets).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the confirmation open and reports a delete error", async () => {
+    const ticket = makeTicket(5);
+    vi.mocked(listTickets).mockResolvedValue(makeList([ticket], 1));
+    vi.mocked(deleteTicket).mockRejectedValueOnce(new Error("Delete failed"));
+    const user = userEvent.setup();
+    renderTickets();
+
+    await screen.findByText(ticket.ticket_number);
+    await user.click(screen.getByRole("button", { name: `Delete ${ticket.ticket_number}` }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete ticket" }));
+
+    expect(await within(dialog).findByText("Delete failed")).toBeInTheDocument();
+    expect(screen.getByText(ticket.ticket_number)).toBeInTheDocument();
+  });
+});
+
+describe("ticket creation", () => {
+  async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(screen.getByLabelText(/Customer name/), "Jordan Example");
+    await user.type(screen.getByLabelText(/Subject/), "Connection issue");
+    await user.type(screen.getByLabelText(/Description/), "The client displays an error.");
+    await user.selectOptions(screen.getByLabelText(/Category/), "technical_issue");
+    await user.selectOptions(screen.getByLabelText(/Priority/), "high");
+  }
+
+  it("validates required fields before submitting", async () => {
+    const user = userEvent.setup();
+    renderCreateForm();
+
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+
+    expect(await screen.findByText("Customer name is required.")).toBeInTheDocument();
+    expect(createTicket).not.toHaveBeenCalled();
+  });
+
+  it("validates required dynamic fields before creating a ticket", async () => {
+    const user = userEvent.setup();
+    renderCreateForm([regionField]);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    expect(await screen.findByText("A value is required.")).toBeInTheDocument();
+    expect(createTicket).not.toHaveBeenCalled();
+  });
+
+  it("submits text, dropdown, number, date, and checkbox values with their real types", async () => {
+    const definitions: DynamicField[] = [
+      { ...regionField, id: 11, field_name: "issue_note", field_label: "Issue note", field_type: "text", options: null, required: true },
+      regionField,
+      { ...regionField, id: 12, field_name: "device_count", field_label: "Device count", field_type: "number", options: null, required: true },
+      { ...regionField, id: 13, field_name: "incident_date", field_label: "Incident date", field_type: "date", options: null, required: true },
+      { ...regionField, id: 14, field_name: "service_affected", field_label: "Service affected", field_type: "checkbox", options: null, required: true },
+    ];
+    const user = userEvent.setup();
+    renderCreateForm(definitions);
+    await fillRequiredFields(user);
+    await user.type(screen.getByLabelText(/Issue note/), "Network interruption");
+    await user.selectOptions(screen.getByLabelText(/Service region/), "south");
+    await user.type(screen.getByLabelText(/Device count/), "3");
+    await user.type(screen.getByLabelText(/Incident date/), "2026-12-01");
+    await user.click(screen.getByLabelText(/Service affected/));
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    await waitFor(() => expect(createTicket).toHaveBeenCalledWith(expect.objectContaining({ custom_fields: { issue_note: "Network interruption", service_region: "south", device_count: 3, incident_date: "2026-12-01", service_affected: true } })));
+  });
+
+  it("submits dynamic fields, prevents duplicate submission, and navigates to the returned ticket", async () => {
+    const ticket = makeTicket(44);
+    let resolveCreate!: (result: Ticket) => void;
+    const pendingCreate = new Promise<Ticket>((resolve) => { resolveCreate = resolve; });
+    vi.mocked(createTicket).mockReturnValue(pendingCreate);
+    const user = userEvent.setup();
+    renderCreateForm([regionField]);
+
+    await fillRequiredFields(user);
+    await user.selectOptions(screen.getByLabelText(/Service region/), "north");
+    const submit = screen.getByRole("button", { name: "Create ticket" });
+    await user.click(submit);
+    await waitFor(() => expect(submit).toBeDisabled());
+    await user.click(submit);
+    expect(createTicket).toHaveBeenCalledTimes(1);
+    expect(createTicket).toHaveBeenCalledWith({
+      customer_name: "Jordan Example",
+      subject: "Connection issue",
+      description: "The client displays an error.",
+      category: "technical_issue",
+      priority: "high",
+      custom_fields: { service_region: "north" },
+    });
+
+    resolveCreate(ticket);
+    expect(await screen.findByText("Created ticket route 44")).toBeInTheDocument();
+  });
+});
+
+describe("ticket details and edits", () => {
+  it("runs local ML explicitly and displays its provenance without labeling it as a rule", async () => {
+    const ticket = makeTicket(61);
+    const prediction = makeMLPrediction(61);
+    vi.mocked(predictMLSolution).mockImplementation(async () => {
+      vi.mocked(getMLSolutionPrediction).mockResolvedValue(prediction);
+      return prediction;
+    });
+    const user = userEvent.setup();
+    const queryClient = createQueryClient();
+    renderTicketDetail(61, queryClient, ticket);
+    expect(predictMLSolution).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Predict ML solution" }));
+    const section = screen.getByRole("region", { name: "Local ML solution" });
+    expect(await within(section).findByText(prediction.predicted_solution!)).toBeInTheDocument();
+    expect(within(section).getByText(/similarity 0.720/)).toBeInTheDocument();
+    expect(screen.getByText(/current saved suggestion is the local ML prediction/)).toBeInTheDocument();
+    expect(screen.queryByText("Rule-based suggested solution")).not.toBeInTheDocument();
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(61))?.predicted_solution).toBe(prediction.predicted_solution);
+  });
+
+  it("reports ML abstention without replacing a saved suggestion", async () => {
+    const ticket = makeTicket(62, { predicted_solution: "Existing suggestion." });
+    const prediction = makeMLPrediction(62, { predicted_solution: null, abstained: true, is_current_suggestion: false, similarity: 0.1, matched_example_ids: [] });
+    vi.mocked(predictMLSolution).mockResolvedValue(prediction);
+    const user = userEvent.setup();
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ticketQueryKeys.detail(62), ticket);
+    renderTicketDetail(62, queryClient, ticket);
+    await user.click(await screen.findByRole("button", { name: "Predict ML solution" }));
+    expect(await screen.findByText("Model abstained")).toBeInTheDocument();
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(62))?.predicted_solution).toBe("Existing suggestion.");
+  });
+
+  it("shows local model failures without inventing a prediction", async () => {
+    vi.mocked(predictMLSolution).mockRejectedValueOnce(new Error("Local solution model is unavailable."));
+    const user = userEvent.setup();
+    renderTicketDetail(63, createQueryClient(), makeTicket(63));
+    await user.click(await screen.findByRole("button", { name: "Predict ML solution" }));
+    expect(await screen.findByText("Local solution model is unavailable.")).toBeInTheDocument();
+    expect(screen.getByText("No ML prediction")).toBeInTheDocument();
+  });
+
+  it("shows a not-found state for a missing ticket", async () => {
+    renderTicketDetail(77);
+
+    expect(await screen.findByRole("heading", { name: "Ticket not found" })).toBeInTheDocument();
+    expect(getTicket).toHaveBeenCalledWith(77, expect.any(AbortSignal));
+  });
+
+  it("loads a direct ticket URL without navigation state", async () => {
+    const ticket = makeTicket(78);
+    vi.mocked(getTicket).mockResolvedValue(ticket);
+    renderTicketDetail(78);
+    expect(await screen.findByText(ticket.ticket_number)).toBeInTheDocument();
+    expect(getTicket).toHaveBeenCalledWith(78, expect.any(AbortSignal));
+  });
+
+  it("loads the AI workspace directly with the existing review controls", async () => {
+    const ticket = makeTicket(80);
+    vi.mocked(getTicket).mockResolvedValue(ticket);
+    render(<QueryClientProvider client={createQueryClient()}><MemoryRouter initialEntries={["/tickets/80/ai"]}><Routes><Route path="/tickets/:ticketId/ai" element={<AIResponsePage />} /></Routes></MemoryRouter></QueryClientProvider>);
+    expect(await screen.findByText(ticket.ticket_number)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Predict ML solution" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review final response" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Ticket details" })).toBeInTheDocument();
+  });
+
+  it("retries a failed ticket detail request", async () => {
+    vi.mocked(getTicket).mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce(makeTicket(79));
+    const user = userEvent.setup();
+    renderTicketDetail(79);
+    expect(await screen.findByRole("heading", { name: "Ticket details unavailable" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("TKT-000079")).toBeInTheDocument();
+  });
+
+  it("patches changed core fields and updates/invalidate ticket caches", async () => {
+    const ticket = makeTicket(12);
+    const queryClient = createQueryClient();
+    const listKey = ticketQueryKeys.list(0, 20);
+    queryClient.setQueryData(listKey, makeList([ticket], 1));
+    vi.mocked(updateTicket).mockResolvedValue(makeTicket(12, { subject: "Updated subject" }));
+    const user = userEvent.setup();
+    renderTicketDetail(12, queryClient, ticket);
+
+    const subject = await screen.findByLabelText("Subject");
+    await user.clear(subject);
+    await user.type(subject, "Updated subject");
+    await user.click(screen.getByRole("button", { name: "Save ticket changes" }));
+
+    await waitFor(() => expect(updateTicket).toHaveBeenCalledWith(12, { subject: "Updated subject" }));
+    await waitFor(() => {
+      expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(12))?.subject).toBe("Updated subject");
+    });
+    expect(queryClient.getQueryData<TicketListResponse>(listKey)?.tickets[0]?.subject).toBe("Updated subject");
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it("patches only the changed dynamic field value", async () => {
+    const ticket = makeTicket(15);
+    vi.mocked(listDynamicFields).mockResolvedValue([regionField]);
+    vi.mocked(getTicketFieldValues).mockResolvedValue(
+      makeFieldValues(15, [makeTicketFieldValue("north")]),
+    );
+    vi.mocked(updateTicketFieldValues).mockResolvedValue(
+      makeFieldValues(15, [makeTicketFieldValue("south")]),
+    );
+    const queryClient = createQueryClient();
+    const user = userEvent.setup();
+    renderTicketDetail(15, queryClient, ticket);
+
+    const region = await screen.findByRole("combobox", { name: /Service region/ });
+    await user.selectOptions(region, "south");
+    await user.click(screen.getByRole("button", { name: "Save additional fields" }));
+
+    await waitFor(() => {
+      expect(updateTicketFieldValues).toHaveBeenCalledWith(15, {
+        custom_fields: { service_region: "south" },
+      });
+    });
+    expect(queryClient.getQueryData<TicketFieldValuesRead>(ticketQueryKeys.fieldValues(15))?.custom_fields[0]?.field_value).toBe("south");
+  });
+
+  it("renders real context from navigation state and shows AI sections without invoking actions", async () => {
+    const ticket = makeTicket(18, {
+      predicted_solution: "Collect the exact error text for support review.",
+      generated_response: "Hello. A support specialist will review this issue.",
+    });
+    renderTicketDetail(18, createQueryClient(), ticket);
+
+    expect(await screen.findByText(ticket.ticket_number)).toBeInTheDocument();
+    expect(screen.getAllByText(ticket.customer_name).length).toBeGreaterThan(0);
+    expect(screen.getByText(ticket.description)).toBeInTheDocument();
+    expect(screen.getByText("Created")).toBeInTheDocument();
+    expect(screen.getByText("Classification")).toBeInTheDocument();
+    expect(screen.getByText("Priority prediction")).toBeInTheDocument();
+    expect(screen.getByText("Saved suggestion")).toBeInTheDocument();
+    expect(screen.getByText("AI-generated response")).toBeInTheDocument();
+    expect(screen.getByText(ticket.predicted_solution!)).toBeInTheDocument();
+    expect(screen.getByText(ticket.generated_response!)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review final response" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Human-edited final response")).toBeEnabled();
+    expect(classifyTicket).not.toHaveBeenCalled();
+    expect(predictTicketPriority).not.toHaveBeenCalled();
+    expect(generateTicketSolution).not.toHaveBeenCalled();
+    expect(generateTicketResponseDraft).not.toHaveBeenCalled();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a ticket from the backend when list data is cached", async () => {
+    const ticket = makeTicket(19);
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ticketQueryKeys.list(0, 20), makeList([ticket], 1));
+    vi.mocked(getTicket).mockResolvedValue(ticket);
+
+    renderTicketDetail(19, queryClient);
+
+    expect(await screen.findByText(ticket.ticket_number)).toBeInTheDocument();
+    expect(getTicket).toHaveBeenCalledWith(19, expect.any(AbortSignal));
+    expect(listTickets).not.toHaveBeenCalled();
+  });
+
+  it("displays returned custom-field values in the workspace", async () => {
+    const ticket = makeTicket(20);
+    vi.mocked(listDynamicFields).mockResolvedValue([regionField]);
+    vi.mocked(getTicketFieldValues).mockResolvedValue(
+      makeFieldValues(20, [makeTicketFieldValue("south")]),
+    );
+
+    renderTicketDetail(20, createQueryClient(), ticket);
+
+    const region = await screen.findByRole("combobox", { name: /Service region/ });
+    expect(region).toHaveValue("south");
+    expect(screen.getByText("Only changed values are sent to the ticket fields endpoint.")).toBeInTheDocument();
+  });
+
+  it("keeps returned values for inactive definitions visible as read-only history", async () => {
+    const ticket = makeTicket(21);
+    vi.mocked(listDynamicFields).mockResolvedValue([]);
+    vi.mocked(getTicketFieldValues).mockResolvedValue(
+      makeFieldValues(21, [makeTicketFieldValue("historical value")]),
+    );
+
+    renderTicketDetail(21, createQueryClient(), ticket);
+
+    expect(await screen.findByText("Saved values for inactive fields")).toBeInTheDocument();
+    expect(screen.getByText("historical value")).toBeInTheDocument();
+  });
+
+  it("classifies only after click and synchronizes the returned category and confidence", async () => {
+    const ticket = makeTicket(31, {
+      status: "in_progress",
+      final_response: "Previously approved text.",
+    });
+    const queryClient = createQueryClient();
+    const listKey = ticketQueryKeys.list(0, 20);
+    queryClient.setQueryData(listKey, makeList([ticket], 1));
+    vi.mocked(classifyTicket).mockResolvedValue({
+      predicted_category: "billing",
+      confidence_score: 0.84,
+    });
+    const user = userEvent.setup();
+    renderTicketDetail(31, queryClient, ticket);
+
+    expect(classifyTicket).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole("button", { name: "Classify ticket" }));
+
+    expect(await screen.findByText("84% rule strength (not a probability)")).toBeInTheDocument();
+    expect((await screen.findAllByText("billing", { exact: true })).length).toBeGreaterThan(0);
+    expect(classifyTicket).toHaveBeenCalledWith(31);
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(31))?.category).toBe("billing");
+    const cachedListTicket = queryClient.getQueryData<TicketListResponse>(listKey)?.tickets[0];
+    expect(cachedListTicket?.category).toBe("billing");
+    expect(cachedListTicket?.status).toBe("in_progress");
+    expect(cachedListTicket?.final_response).toBe("Previously approved text.");
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it("shows a classification error without changing the selected ticket", async () => {
+    const ticket = makeTicket(32, { final_response: "Approved response." });
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ticketQueryKeys.detail(32), ticket);
+    vi.mocked(classifyTicket).mockRejectedValueOnce(new Error("Classification unavailable"));
+    const user = userEvent.setup();
+    renderTicketDetail(32, queryClient, ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Classify ticket" }));
+
+    expect(await screen.findByText("Classification unavailable")).toBeInTheDocument();
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(32))).toEqual(ticket);
+  });
+
+  it("updates priority and displays only the confidence returned by the API", async () => {
+    const ticket = makeTicket(33, { status: "closed", final_response: "Closed response." });
+    const queryClient = createQueryClient();
+    const listKey = ticketQueryKeys.list(0, 20);
+    queryClient.setQueryData(listKey, makeList([ticket], 1));
+    vi.mocked(predictTicketPriority).mockResolvedValue({
+      predicted_priority: "critical",
+      confidence_score: 0.91,
+    });
+    const user = userEvent.setup();
+    renderTicketDetail(33, queryClient, ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Predict priority" }));
+
+    expect(await screen.findByText("91% rule strength (not a probability)")).toBeInTheDocument();
+    expect((await screen.findAllByText("critical", { exact: true })).length).toBeGreaterThan(0);
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(33))?.priority).toBe("critical");
+    const cached = queryClient.getQueryData<TicketListResponse>(listKey)?.tickets[0];
+    expect(cached?.priority).toBe("critical");
+    expect(cached?.status).toBe("closed");
+    expect(cached?.final_response).toBe("Closed response.");
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it("shows a priority prediction failure without changing the selected ticket", async () => {
+    const ticket = makeTicket(34);
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ticketQueryKeys.detail(34), ticket);
+    vi.mocked(predictTicketPriority).mockRejectedValueOnce(new Error("Priority service unavailable"));
+    const user = userEvent.setup();
+    renderTicketDetail(34, queryClient, ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Predict priority" }));
+
+    expect(await screen.findByText("Priority service unavailable")).toBeInTheDocument();
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(34))).toEqual(ticket);
+  });
+
+  it("saves the suggested solution, preserves other fields, and flags category read-back limitation", async () => {
+    const ticket = makeTicket(35, {
+      status: "in_progress",
+      final_response: "Human-approved response.",
+      predicted_solution: null,
+    });
+    const queryClient = createQueryClient();
+    const listKey = ticketQueryKeys.list(0, 20);
+    queryClient.setQueryData(listKey, makeList([ticket], 1));
+    vi.mocked(generateTicketSolution).mockResolvedValue({
+      predicted_solution: "Record the exact error text for support review.",
+    });
+    const user = userEvent.setup();
+    renderTicketDetail(35, queryClient, ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Suggest solution" }));
+
+    expect(await screen.findByText("Record the exact error text for support review.")).toBeInTheDocument();
+    expect(screen.getByText(/backend also recalculates category/)).toBeInTheDocument();
+    const cached = queryClient.getQueryData<TicketListResponse>(listKey)?.tickets[0];
+    expect(cached?.predicted_solution).toBe("Record the exact error text for support review.");
+    expect(cached?.category).toBe(ticket.category);
+    expect(cached?.status).toBe("in_progress");
+    expect(cached?.final_response).toBe("Human-approved response.");
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it("shows a solution failure without changing the selected ticket", async () => {
+    const ticket = makeTicket(36);
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ticketQueryKeys.detail(36), ticket);
+    vi.mocked(generateTicketSolution).mockRejectedValueOnce(new Error("Suggestion unavailable"));
+    const user = userEvent.setup();
+    renderTicketDetail(36, queryClient, ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Suggest solution" }));
+
+    expect(await screen.findByText("Suggestion unavailable")).toBeInTheDocument();
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(36))).toEqual(ticket);
+  });
+
+  it("prevents conflicting AI mutations from running concurrently", async () => {
+    const ticket = makeTicket(37);
+    let resolveClassification!: (result: { predicted_category: "billing"; confidence_score: number }) => void;
+    vi.mocked(classifyTicket).mockReturnValueOnce(new Promise((resolve) => {
+      resolveClassification = resolve;
+    }));
+    const user = userEvent.setup();
+    renderTicketDetail(37, createQueryClient(), ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Classify ticket" }));
+    const predictButton = screen.getByRole("button", { name: "Predict priority" });
+    const solutionButton = screen.getByRole("button", { name: "Suggest solution" });
+    await waitFor(() => {
+      expect(predictButton).toBeDisabled();
+      expect(solutionButton).toBeDisabled();
+    });
+    expect(predictTicketPriority).not.toHaveBeenCalled();
+    expect(generateTicketSolution).not.toHaveBeenCalled();
+
+    resolveClassification({ predicted_category: "billing", confidence_score: 0.8 });
+    expect(await screen.findByText("80% rule strength (not a probability)")).toBeInTheDocument();
+  });
+
+  it("generates only after explicit click and renders returned assessments, sources, and the draft", async () => {
+    const ticket = makeTicket(38, {
+      status: "in_progress",
+      final_response: "Existing human-approved response.",
+      generated_response: "Older saved draft.",
+    });
+    const queryClient = createQueryClient();
+    const listKey = ticketQueryKeys.list(0, 20);
+    queryClient.setQueryData(listKey, makeList([ticket], 1));
+    const ragResponse = makeRagResponse(38);
+    vi.mocked(listDynamicFields).mockResolvedValue([regionField]);
+    vi.mocked(generateRagResponse).mockResolvedValue(ragResponse);
+    const user = userEvent.setup();
+    renderTicketDetail(38, queryClient, ticket);
+
+    expect(generateRagResponse).not.toHaveBeenCalled();
+    const region = await screen.findByRole("checkbox", { name: /Service region/ });
+    expect(region).not.toBeChecked();
+    await user.click(region);
+    await user.click(screen.getByRole("button", { name: "Generate grounded AI response" }));
+
+    expect(await screen.findByRole("textbox", { name: "AI-generated response draft" })).toHaveValue(
+      ragResponse.generated_response,
+    );
+    expect(generateRagResponse).toHaveBeenCalledWith(38, {
+      approved_dynamic_field_names: ["service_region"],
+    });
+    expect(screen.getByText("Evidence available for review")).toBeInTheDocument();
+    expect(screen.getAllByText("S1", { exact: true }).length).toBeGreaterThan(0);
+    expect(screen.getByText("support-guide.md")).toBeInTheDocument();
+    expect(screen.getByText("Page 3 · Chunk 2 · Rank 1 · Similarity score 0.734")).toBeInTheDocument();
+    expect(screen.getByText("other-guide.txt")).toBeInTheDocument();
+    expect(screen.getByText("Not included in prompt")).toBeInTheDocument();
+    const includedSource = screen.getByText("support-guide.md").closest("li");
+    expect(includedSource).not.toBeNull();
+    await user.click(within(includedSource as HTMLElement).getByRole("button", { name: "Show source details" }));
+    expect(within(includedSource as HTMLElement).getByText("Cited as S1")).toBeInTheDocument();
+    expect(screen.queryByText("chunk_id")).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(38))?.generated_response).toBe(
+        ragResponse.generated_response,
+      );
+    });
+    const cached = queryClient.getQueryData<TicketListResponse>(listKey)?.tickets[0];
+    expect(cached?.final_response).toBe("Existing human-approved response.");
+    expect(cached?.status).toBe("in_progress");
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: "insufficient evidence",
+      assessment: "Insufficient evidence",
+      response: makeRagResponse(39, {
+        rag_run: {
+          ...makeRagResponse(39).rag_run,
+          retrieval_sufficient: false,
+          human_investigation_recommended: true,
+          status: "insufficient_evidence",
+        },
+        retrieval_assessment: "insufficient_evidence",
+        evidence_assessment: "insufficient_evidence",
+        source_references: [],
+        source_attributions: [],
+        generated_response: "We need more information before recommending a next step.",
+      }),
+    },
+    {
+      name: "unassessed retrieval",
+      assessment: "Unassessed",
+      response: makeRagResponse(39, {
+        rag_run: {
+          ...makeRagResponse(39).rag_run,
+          retrieval_sufficient: false,
+          human_investigation_recommended: true,
+          status: "insufficient_evidence",
+        },
+        retrieval_assessment: "results_available",
+        evidence_assessment: "unassessed",
+        source_references: [],
+        source_attributions: [],
+        generated_response: "Please share the exact error message.",
+      }),
+    },
+    {
+      name: "partial evidence",
+      assessment: "Partial evidence",
+      response: makeRagResponse(39, {
+        rag_run: {
+          ...makeRagResponse(39).rag_run,
+          retrieval_sufficient: false,
+          human_investigation_recommended: true,
+          status: "insufficient_evidence",
+        },
+        retrieval_assessment: "partial",
+        evidence_assessment: "partial_evidence",
+        source_references: [],
+        source_attributions: [],
+        generated_response: "A support specialist should investigate further.",
+      }),
+    },
+  ])("preserves $name and human-review state", async ({ response, assessment }) => {
+    vi.mocked(generateRagResponse).mockResolvedValue(response);
+    const user = userEvent.setup();
+    renderTicketDetail(39, createQueryClient(), makeTicket(39));
+
+    await user.click(await screen.findByRole("button", { name: "Generate grounded AI response" }));
+
+    expect((await screen.findAllByText(assessment)).length).toBeGreaterThan(0);
+    expect(screen.getByText("Human investigation recommended")).toBeInTheDocument();
+    expect(screen.getByText("Retrieval not marked sufficient")).toBeInTheDocument();
+    expect(response.source_references).toEqual([]);
+  });
+
+  it("provides a safe retry after an API failure", async () => {
+    const response = makeRagResponse(40);
+    vi.mocked(generateRagResponse)
+      .mockRejectedValueOnce(new Error("Could not connect to the support backend. Check the connection and retry."))
+      .mockResolvedValueOnce(response);
+    const user = userEvent.setup();
+    renderTicketDetail(40, createQueryClient(), makeTicket(40));
+
+    await user.click(await screen.findByRole("button", { name: "Generate grounded AI response" }));
+    expect(await screen.findByText("Response generation failed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByRole("textbox", { name: "AI-generated response draft" })).toHaveValue(
+      response.generated_response,
+    );
+    expect(generateRagResponse).toHaveBeenCalledTimes(2);
+  });
+
+  it("prevents duplicate generation and blocks other AI mutations while generating", async () => {
+    let resolveGeneration!: (response: TicketRAGGenerationResponse) => void;
+    vi.mocked(generateRagResponse).mockReturnValueOnce(new Promise((resolve) => {
+      resolveGeneration = resolve;
+    }));
+    const user = userEvent.setup();
+    renderTicketDetail(41, createQueryClient(), makeTicket(41));
+
+    const generateButton = await screen.findByRole("button", { name: "Generate grounded AI response" });
+    await user.click(generateButton);
+    await waitFor(() => expect(generateButton).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Classify ticket" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Predict priority" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Suggest solution" })).toBeDisabled();
+    await user.click(generateButton);
+    expect(generateRagResponse).toHaveBeenCalledTimes(1);
+
+    resolveGeneration(makeRagResponse(41));
+    expect(await screen.findByRole("textbox", { name: "AI-generated response draft" })).toHaveValue(
+      makeRagResponse(41).generated_response,
+    );
+  });
+
+  it("defaults approved fields to none and excludes inactive and sensitive definitions", async () => {
+    const sensitiveField: DynamicField = {
+      ...regionField,
+      id: 9,
+      field_name: "account_password",
+      field_label: "Account password",
+    };
+    const inactiveField: DynamicField = {
+      ...regionField,
+      id: 10,
+      field_name: "legacy_note",
+      field_label: "Legacy note",
+      is_active: false,
+    };
+    vi.mocked(listDynamicFields).mockResolvedValue([regionField, sensitiveField, inactiveField]);
+    vi.mocked(generateRagResponse).mockResolvedValue(makeRagResponse(42));
+    const user = userEvent.setup();
+    renderTicketDetail(42, createQueryClient(), makeTicket(42));
+
+    const region = await screen.findByRole("checkbox", { name: /Service region/ });
+    expect(region).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: /Account password/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Legacy note/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Generate grounded AI response" }));
+
+    await screen.findByRole("textbox", { name: "AI-generated response draft" });
+    expect(generateRagResponse).toHaveBeenCalledWith(42, {
+      approved_dynamic_field_names: [],
+    });
+  });
+
+  it("fails closed when the server field policy is unavailable", async () => {
+    vi.mocked(listDynamicFields).mockResolvedValue([regionField]);
+    vi.mocked(getRAGContextPolicy).mockRejectedValueOnce(new Error("Offline"));
+    vi.mocked(generateRagResponse).mockResolvedValue(makeRagResponse(43));
+    const user = userEvent.setup();
+    renderTicketDetail(43, createQueryClient(), makeTicket(43));
+    expect(await screen.findByText(/Optional field policy is unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Service region/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Generate grounded AI response" }));
+    await screen.findByRole("textbox", { name: "AI-generated response draft" });
+    expect(generateRagResponse).toHaveBeenCalledWith(43, { approved_dynamic_field_names: [] });
+  });
+
+  it("requires non-empty human text before opening the confirmation", async () => {
+    const user = userEvent.setup();
+    renderTicketDetail(50, createQueryClient(), makeTicket(50));
+
+    await user.click(await screen.findByRole("button", { name: "Review final response" }));
+
+    expect(await screen.findByText("A final response is required.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("preserves edited response text when the ticket changes before review", async () => {
+    const ticket = makeTicket(56);
+    const user = userEvent.setup();
+    renderTicketDetail(56, createQueryClient(), ticket);
+    const editor = await screen.findByLabelText("Human-edited final response");
+    await user.type(editor, "A carefully edited response.");
+    vi.mocked(getTicket).mockResolvedValue(makeTicket(56, { subject: "Changed on server", updated_at: "2026-12-01T10:02:00Z" }));
+    await user.click(screen.getByRole("button", { name: "Review final response" }));
+    expect(await screen.findByText(/ticket changed since it was displayed/i)).toBeInTheDocument();
+    expect(editor).toHaveValue("A carefully edited response.");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("requires a fresh review when only the review token changes", async () => {
+    const ticket = makeTicket(58);
+    const user = userEvent.setup();
+    renderTicketDetail(58, createQueryClient(), ticket);
+    const editor = await screen.findByLabelText("Human-edited final response");
+    await user.type(editor, "My reviewed response.");
+    vi.mocked(getTicket).mockResolvedValue({ ...ticket, review_token: "b".repeat(64) });
+    await user.click(screen.getByRole("button", { name: "Review final response" }));
+    expect(await screen.findByText(/ticket changed since it was displayed/i)).toBeInTheDocument();
+    expect(editor).toHaveValue("My reviewed response.");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("preserves unsent text when another reviewer has submitted a final response", async () => {
+    const ticket = makeTicket(57);
+    const user = userEvent.setup();
+    renderTicketDetail(57, createQueryClient(), ticket);
+    const editor = await screen.findByLabelText("Human-edited final response");
+    await user.type(editor, "My unsent response.");
+    vi.mocked(getTicket).mockResolvedValue(makeTicket(57, { status: "resolved", final_response: "Another reviewer's response.", updated_at: "2026-12-01T10:02:00Z" }));
+    await user.click(screen.getByRole("button", { name: "Review final response" }));
+    expect(await screen.findByText(/ticket changed since it was displayed/i)).toBeInTheDocument();
+    expect(await screen.findByLabelText("Edit final response")).toHaveValue("My unsent response.");
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("rejects final-response content beyond the backend limit", async () => {
+    const user = userEvent.setup();
+    renderTicketDetail(55, createQueryClient(), makeTicket(55));
+
+    const editor = await screen.findByLabelText("Human-edited final response");
+    fireEvent.change(editor, { target: { value: "x".repeat(10_001) } });
+    await user.click(screen.getByRole("button", { name: "Review final response" }));
+
+    expect(await screen.findByText("Final response must be 10,000 characters or fewer.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("copies an AI draft only after an explicit click and keeps it unsent", async () => {
+    const ticket = makeTicket(51, { generated_response: "An AI-created response draft." });
+    const user = userEvent.setup();
+    renderTicketDetail(51, createQueryClient(), ticket);
+
+    const editor = await screen.findByLabelText("Human-edited final response");
+    expect(editor).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Copy AI draft to editor" }));
+
+    expect(editor).toHaveValue(ticket.generated_response);
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("loads an existing final response and requires confirmation before replacement", async () => {
+    const ticket = makeTicket(52, { final_response: "Existing approved answer." });
+    const user = userEvent.setup();
+    renderTicketDetail(52, createQueryClient(), ticket);
+
+    const editor = await screen.findByLabelText("Edit final response");
+    expect(editor).toHaveValue("Existing approved answer.");
+    await user.clear(editor);
+    await user.type(editor, "Replacement answer after review.");
+    await user.click(screen.getByRole("button", { name: "Review replacement" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Ticket TKT-000052 · Customer 52")).toBeInTheDocument();
+    expect(within(dialog).getByText(/will be replaced/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/marks the ticket resolved/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Replacement answer after review.")).toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("waits for server success, resolves the ticket, and preserves AI draft and RAG evidence", async () => {
+    const ticket = makeTicket(53, {
+      status: "in_progress",
+      generated_response: null,
+      final_response: null,
+    });
+    const ragResponse = makeRagResponse(53, {
+      generated_response: "AI draft remains a separate record.",
+    });
+    vi.mocked(generateRagResponse).mockResolvedValue(ragResponse);
+    let resolveSubmission!: (updated: Ticket) => void;
+    vi.mocked(submitFinalResponse).mockReturnValueOnce(new Promise((resolve) => {
+      resolveSubmission = resolve;
+    }));
+    const queryClient = createQueryClient();
+    const listKey = ticketQueryKeys.list(0, 20);
+    queryClient.setQueryData(listKey, makeList([ticket], 1));
+    const user = userEvent.setup();
+    renderTicketDetail(53, queryClient, ticket);
+
+    await user.click(await screen.findByRole("button", { name: "Generate grounded AI response" }));
+    expect(await screen.findByText("support-guide.md")).toBeInTheDocument();
+    vi.mocked(getTicket).mockResolvedValue(makeTicket(53, { status: "in_progress", generated_response: ragResponse.generated_response }));
+    const editor = await screen.findByLabelText("Human-edited final response");
+    await user.type(editor, "Human-edited and reviewed final response.");
+    await user.click(screen.getByRole("button", { name: "Review final response" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Human-edited and reviewed final response.")).toBeInTheDocument();
+    const confirmButton = within(dialog).getByRole("button", { name: "Confirm and resolve" });
+    await user.click(confirmButton);
+
+    expect(submitFinalResponse).toHaveBeenCalledWith(53, {
+      final_response: "Human-edited and reviewed final response.",
+      expected_updated_at: ticket.updated_at,
+      expected_review_token: ticket.review_token,
+      replace_existing: false,
+    });
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(53))?.status).toBe("in_progress");
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(53))?.final_response).toBeNull();
+    expect(confirmButton).toBeDisabled();
+    await user.click(confirmButton);
+    expect(submitFinalResponse).toHaveBeenCalledTimes(1);
+
+    const serverTicket = makeTicket(53, {
+      status: "resolved",
+      generated_response: ragResponse.generated_response,
+      final_response: "Human-edited and reviewed final response.",
+      updated_at: "2026-12-01T10:02:00Z",
+    });
+    resolveSubmission(serverTicket);
+
+    await waitFor(() => {
+      expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(53))?.status).toBe("resolved");
+    });
+    expect(await screen.findByText("Existing final response")).toBeInTheDocument();
+    expect(screen.getByLabelText("Edit final response")).toHaveValue(
+      "Human-edited and reviewed final response.",
+    );
+    expect(screen.getAllByText("Resolved", { exact: true }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("textbox", { name: "AI-generated response draft" })).toHaveValue(
+      "AI draft remains a separate record.",
+    );
+    expect(screen.getByText("support-guide.md")).toBeInTheDocument();
+    const cachedTicket = queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(53));
+    expect(cachedTicket?.status).toBe("resolved");
+    expect(cachedTicket?.final_response).toBe("Human-edited and reviewed final response.");
+    expect(cachedTicket?.generated_response).toBe("AI draft remains a separate record.");
+    expect(queryClient.getQueryData<TicketListResponse>(listKey)?.tickets[0]?.status).toBe("resolved");
+    expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+  });
+
+  it("keeps confirmation open and does not resolve or overwrite on submission failure", async () => {
+    const ticket = makeTicket(54, { status: "in_progress", final_response: "Prior final." });
+    vi.mocked(submitFinalResponse).mockRejectedValueOnce(new Error("Approval failed"));
+    const queryClient = createQueryClient();
+    queryClient.setQueryData(ticketQueryKeys.detail(54), ticket);
+    const user = userEvent.setup();
+    renderTicketDetail(54, queryClient, ticket);
+
+    const editor = await screen.findByLabelText("Edit final response");
+    await user.clear(editor);
+    await user.type(editor, "Replacement final.");
+    await user.click(screen.getByRole("button", { name: "Review replacement" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Confirm replacement" }));
+
+    expect(await within(dialog).findByText("Approval failed")).toBeInTheDocument();
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(54))).toEqual(ticket);
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(54))?.status).toBe("in_progress");
+  });
+});

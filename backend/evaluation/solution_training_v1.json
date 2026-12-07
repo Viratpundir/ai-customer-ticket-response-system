@@ -1,0 +1,171 @@
+{
+  "dataset_version": "synthetic-support-solutions-v1",
+  "dataset_kind": "synthetic",
+  "description": "Fictional support tickets and reference solutions for assessment only; not real customer data.",
+  "classes": [
+    {
+      "class_id": "password_reset", "category": "account_access",
+      "solution": "Use the official password-reset flow and contact account support if the reset cannot be completed.",
+      "examples": [
+        {"id":"reset-01","subject":"Forgot my account password","description":"I cannot remember my password and need to regain access to my account."},
+        {"id":"reset-02","subject":"Password recovery request","description":"Please help me reset the forgotten sign-in password for my account."},
+        {"id":"reset-03","subject":"Need a new account password","description":"I lost my password and cannot log in; how can I start recovery?"},
+        {"id":"reset-04","subject":"Reset link does not arrive","description":"I requested a password reset email but have not received a recovery link."},
+        {"id":"reset-05","subject":"Expired password reset link","description":"The password recovery link expired before I could choose a new password."},
+        {"id":"reset-06","subject":"Cannot remember sign-in password","description":"I forgot the password for my company account and need the official reset process."},
+        {"id":"reset-07","subject":"Recover a forgotten password","description":"I need to restore account access after losing my login password."}
+      ]
+    },
+    {
+      "class_id": "account_access", "category": "account_access",
+      "solution": "Contact account support with the account identifier and exact access error, without sharing credentials.",
+      "examples": [
+        {"id":"access-01","subject":"Account access locked","description":"My account is locked after several attempts and I need help regaining access."},
+        {"id":"access-02","subject":"User account disabled","description":"The account appears disabled and I cannot open the service."},
+        {"id":"access-03","subject":"Access denied to account","description":"My account access is blocked and the page displays an access denied message."},
+        {"id":"access-04","subject":"Account locked out","description":"I have been locked out of the account and need a support review."},
+        {"id":"access-05","subject":"Permission denied on profile","description":"My account is active but I cannot access the assigned profile."},
+        {"id":"access-06","subject":"Account blocked after attempts","description":"Repeated sign-in attempts locked the user account and access is denied."},
+        {"id":"access-07","subject":"Account disabled unexpectedly","description":"I cannot open my profile because my account shows disabled."}
+      ]
+    },
+    {
+      "class_id": "login_failure", "category": "account_access",
+      "solution": "Record the exact sign-in error and ask account support to investigate if a normal sign-in retry fails.",
+      "examples": [
+        {"id":"login-01","subject":"Sign-in page fails","description":"The login screen returns an error when I try signing in."},
+        {"id":"login-02","subject":"Unable to sign in","description":"My login attempt fails on the sign-in page with an error message."},
+        {"id":"login-03","subject":"Login loop","description":"After signing in I am sent back to the login screen repeatedly."},
+        {"id":"login-04","subject":"Authentication page error","description":"The sign-in form shows an error and does not complete login."},
+        {"id":"login-05","subject":"Login does not complete","description":"The login page accepts my sign-in attempt but returns to the same screen."},
+        {"id":"login-06","subject":"Sign-in returns to login","description":"The authentication form redirects back to the login screen after I submit it."},
+        {"id":"login-07","subject":"Unable to complete sign-in","description":"An error appears on the login form whenever I attempt to sign in."}
+      ]
+    },
+    {
+      "class_id": "billing_discrepancy", "category": "billing",
+      "solution": "Compare the invoice and transaction details, then request a billing review of any unresolved discrepancy.",
+      "examples": [
+        {"id":"bill-01","subject":"Unexpected invoice amount","description":"The amount on my invoice differs from the billing statement."},
+        {"id":"bill-02","subject":"Duplicate subscription charge","description":"I see two charges for the same billing period on my invoice."},
+        {"id":"bill-03","subject":"Billing discrepancy","description":"My invoice total appears incorrect and I need the billing team to review it."},
+        {"id":"bill-04","subject":"Charged twice","description":"The account billing history shows two transactions for one subscription."},
+        {"id":"bill-05","subject":"Invoice does not match charge","description":"The billed amount and payment transaction differ for this billing period."},
+        {"id":"bill-06","subject":"Incorrect bill total","description":"My statement shows a billing amount different from the invoice."},
+        {"id":"bill-07","subject":"Duplicate invoice transaction","description":"The billing record appears to charge the same subscription twice."}
+      ]
+    },
+    {
+      "class_id": "refund_review", "category": "billing",
+      "solution": "Request a billing-team review of the refund and avoid promising an outcome or timeline.",
+      "examples": [
+        {"id":"refund-01","subject":"Request a refund","description":"I would like the billing team to review a refund for a recent charge."},
+        {"id":"refund-02","subject":"Refund eligibility question","description":"Can billing review whether my payment qualifies for a refund?"},
+        {"id":"refund-03","subject":"Refund for subscription","description":"Please review my subscription refund request with the billing team."},
+        {"id":"refund-04","subject":"Refund status inquiry","description":"I need billing support to check the status of a requested refund."},
+        {"id":"refund-05","subject":"Payment refund review","description":"Who can review a refund request for an invoice payment?"},
+        {"id":"refund-06","subject":"Ask billing about refund","description":"I want my refund request reviewed for a recent subscription charge."},
+        {"id":"refund-07","subject":"Review refund eligibility","description":"Please ask the billing team to check my payment refund request."}
+      ]
+    },
+    {
+      "class_id": "payment_failure", "category": "billing",
+      "solution": "Review the payment error and current payment method through the official billing interface without sharing payment credentials.",
+      "examples": [
+        {"id":"pay-01","subject":"Payment was declined","description":"My payment failed and the checkout displays a declined transaction message."},
+        {"id":"pay-02","subject":"Card payment failure","description":"The billing page cannot complete the payment with my saved method."},
+        {"id":"pay-03","subject":"Unable to pay invoice","description":"The invoice payment attempt returns a payment processing error."},
+        {"id":"pay-04","subject":"Transaction declined","description":"My billing transaction is declined when I try to pay the subscription."},
+        {"id":"pay-05","subject":"Saved payment method failed","description":"A payment using the saved billing method did not go through."},
+        {"id":"pay-06","subject":"Invoice payment declined","description":"The payment processor declined my attempt to pay the bill."},
+        {"id":"pay-07","subject":"Checkout payment error","description":"My saved payment method fails at checkout with a transaction error."}
+      ]
+    },
+    {
+      "class_id": "vpn_connectivity", "category": "technical_issue",
+      "solution": "Check internet connectivity and record the VPN client version and exact error for internal IT support.",
+      "examples": [
+        {"id":"vpn-01","subject":"VPN connection fails","description":"My internet works but the company VPN client cannot connect."},
+        {"id":"vpn-02","subject":"Unable to connect to VPN","description":"The approved VPN application reports a connection error when I connect."},
+        {"id":"vpn-03","subject":"Company VPN keeps disconnecting","description":"The VPN client repeatedly loses its connection while internet access remains available."},
+        {"id":"vpn-04","subject":"VPN client error","description":"Remote access through the company VPN fails with an error message."},
+        {"id":"vpn-05","subject":"VPN gateway connection issue","description":"The work VPN client cannot establish a connection to its gateway."},
+        {"id":"vpn-06","subject":"Remote VPN access fails","description":"The approved VPN client fails to connect despite working internet."},
+        {"id":"vpn-07","subject":"VPN disconnects repeatedly","description":"The company VPN connection drops after I reconnect the client."}
+      ]
+    },
+    {
+      "class_id": "network_connectivity", "category": "technical_issue",
+      "solution": "Check the network connection and compare other devices before asking network support to investigate.",
+      "examples": [
+        {"id":"net-01","subject":"Wi-Fi keeps dropping","description":"My wireless network disconnects frequently and other devices also lose internet."},
+        {"id":"net-02","subject":"No network connection","description":"The computer cannot reach the local network or the internet."},
+        {"id":"net-03","subject":"Ethernet connection unavailable","description":"The wired network cable has no link and internet access is unavailable."},
+        {"id":"net-04","subject":"Wireless internet is unstable","description":"Wi-Fi access drops intermittently on several devices."},
+        {"id":"net-05","subject":"Network access problem","description":"The device cannot connect to the office wireless network."},
+        {"id":"net-06","subject":"Wi-Fi connection lost","description":"The office wireless network drops internet access on multiple devices."},
+        {"id":"net-07","subject":"No wired network link","description":"My computer has no Ethernet network connection through the cable."}
+      ]
+    },
+    {
+      "class_id": "software_installation", "category": "technical_issue",
+      "solution": "Record the installer error and software version, then contact software support for installation guidance.",
+      "examples": [
+        {"id":"install-01","subject":"Software installation fails","description":"The application installer stops with an error before installation completes."},
+        {"id":"install-02","subject":"Cannot install application","description":"Installing the software package fails and displays an installer message."},
+        {"id":"install-03","subject":"App setup error","description":"The setup program for the application cannot finish installing."},
+        {"id":"install-04","subject":"Installation package problem","description":"The software installer exits before completing setup."},
+        {"id":"install-05","subject":"Unable to install update","description":"The application update installer reports an installation error."},
+        {"id":"install-06","subject":"Installer exits during setup","description":"The software installation stops before the application finishes setup."},
+        {"id":"install-07","subject":"Application install failure","description":"The installer reports an error while installing the software package."}
+      ]
+    },
+    {
+      "class_id": "hardware_issue", "category": "technical_issue",
+      "solution": "Record the device model and symptoms, then contact hardware support for a safe inspection.",
+      "examples": [
+        {"id":"hardware-01","subject":"Laptop hardware problem","description":"The laptop will not turn on and its power indicator is off."},
+        {"id":"hardware-02","subject":"Monitor display failure","description":"My external monitor remains blank when connected to the computer."},
+        {"id":"hardware-03","subject":"Keyboard not responding","description":"The laptop keyboard keys do not respond when typing."},
+        {"id":"hardware-04","subject":"Dock hardware fault","description":"The computer dock does not recognize attached hardware devices."},
+        {"id":"hardware-05","subject":"Device power issue","description":"The workstation power button does not start the device."},
+        {"id":"hardware-06","subject":"Computer power button fails","description":"The desktop hardware does not start when I press the power button."},
+        {"id":"hardware-07","subject":"External device not detected","description":"The workstation does not recognize a connected hardware accessory."}
+      ]
+    },
+    {
+      "class_id": "email_issue", "category": "technical_issue",
+      "solution": "Record the mail application error and affected address, then ask email support to investigate.",
+      "examples": [
+        {"id":"mail-01","subject":"Email messages not sending","description":"The mail application cannot send an email and shows an error."},
+        {"id":"mail-02","subject":"Mailbox not receiving messages","description":"Incoming email is missing from my mailbox in the mail client."},
+        {"id":"mail-03","subject":"Email client sync failure","description":"My mail application does not synchronize the mailbox and reports an error."},
+        {"id":"mail-04","subject":"Unable to send mail","description":"Outgoing email remains in the mail client's outbox."},
+        {"id":"mail-05","subject":"Mailbox synchronization problem","description":"New email messages are not appearing in the configured mailbox."},
+        {"id":"mail-06","subject":"Mail stuck in outbox","description":"The email client cannot send outgoing mailbox messages."},
+        {"id":"mail-07","subject":"Incoming email missing","description":"The mail application does not sync new messages to my mailbox."}
+      ]
+    },
+    {
+      "class_id": "account_configuration", "category": "account_access",
+      "solution": "Review the relevant account settings through the official interface and contact account support if needed.",
+      "examples": [
+        {"id":"config-01","subject":"Change profile email","description":"I need to update the contact email in my account profile settings."},
+        {"id":"config-02","subject":"Update account settings","description":"Where can I change my profile contact information?"},
+        {"id":"config-03","subject":"Change account display name","description":"I want to edit the display name in the profile settings."},
+        {"id":"config-04","subject":"Configure profile preferences","description":"How do I update my account preferences and profile information?"},
+        {"id":"config-05","subject":"Edit account contact details","description":"I need to change the contact information saved in my profile."},
+        {"id":"config-06","subject":"Update profile contact address","description":"How can I change my account contact email in profile settings?"},
+        {"id":"config-07","subject":"Edit user display name","description":"I want to change the name displayed on my account profile."}
+      ]
+    }
+  ],
+  "unrelated_examples": [
+    {"id":"ood-01","subject":"Restaurant reservation","description":"Book a dinner table for six people tonight."},
+    {"id":"ood-02","subject":"Bicycle repair","description":"The bicycle wheel has a punctured tire and needs repair."},
+    {"id":"ood-03","subject":"Garden watering","description":"How often should I water tomato plants in summer?"},
+    {"id":"ood-04","subject":"Flight booking","description":"Find a flight to a different city next month."},
+    {"id":"ood-05","subject":"Cooking advice","description":"What temperature should I use to bake a loaf of bread?"},
+    {"id":"ood-06","subject":"Office chair","description":"The chair has a broken wheel under the seat."}
+  ]
+}

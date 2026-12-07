@@ -1,0 +1,56 @@
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from app.schemas.rag import (
+    RAGContextAssessment,
+    RAGRetrievalAssessment,
+    TicketRAGSourceRead,
+)
+from app.schemas.rag_orchestrator import SourceIdentifier, TicketRAGSourceAttribution
+from app.schemas.dynamic_field import FieldName
+
+
+class TicketRAGGenerationRequest(BaseModel):
+    approved_dynamic_field_names: list[FieldName] = Field(
+        default_factory=list,
+        max_length=20,
+    )
+
+    @field_validator("approved_dynamic_field_names")
+    @classmethod
+    def require_unique_field_names(cls, names: list[str]) -> list[str]:
+        if len(names) != len(set(names)):
+            raise ValueError("Approved dynamic field names must be unique.")
+        return names
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class TicketRAGRunPublicRead(BaseModel):
+    id: int = Field(ge=1)
+    ticket_id: int = Field(ge=1)
+    top_k: int = Field(ge=1)
+    retrieval_threshold: float | None = None
+    retrieval_sufficient: bool
+    human_investigation_recommended: bool
+    status: Literal["completed", "insufficient_evidence"]
+    embedding_duration_ms: int = Field(ge=0)
+    retrieval_duration_ms: int = Field(ge=0)
+    generation_duration_ms: int = Field(ge=0)
+    total_duration_ms: int = Field(ge=0)
+    created_at: datetime
+    completed_at: datetime
+    sources: list[TicketRAGSourceRead] = Field(default_factory=list)
+
+
+class TicketRAGGenerationResponse(BaseModel):
+    rag_run: TicketRAGRunPublicRead
+    generated_response: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)
+    ]
+    retrieval_assessment: RAGRetrievalAssessment
+    evidence_assessment: RAGContextAssessment
+    source_references: list[SourceIdentifier] = Field(default_factory=list)
+    source_attributions: list[TicketRAGSourceAttribution] = Field(default_factory=list)

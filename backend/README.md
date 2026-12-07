@@ -1,0 +1,429 @@
+# AI Customer Ticket Response System
+
+The system provides a FastAPI backend for customer support tickets, including ticket CRUD and a local, dependency-free ticket intelligence baseline. AI-generated content is stored for staff review and is never sent to customers automatically.
+
+## Technology Stack
+
+- Python 3.11+
+- FastAPI and Pydantic v2
+- SQLAlchemy 2.x and SQLite
+- Uvicorn
+- pytest and FastAPI TestClient
+- Local rule-based classification, priority prediction, and response templates
+
+## Project Structure
+
+```text
+backend/
+├── app/
+│   ├── api/routes/       # API route modules
+│   ├── core/             # Settings and logging
+│   ├── db/               # SQLAlchemy base, sessions, initialization
+│   ├── models/           # Database models
+│   ├── schemas/          # Pydantic schemas
+│   ├── services/         # Business logic
+│   └── main.py           # FastAPI app factory and entry point
+├── tests/
+├── .env.example
+└── requirements.txt
+```
+
+## Phase 4.1 and 4.2: Dynamic Ticket Fields
+
+Dynamic field definitions are stored in `dynamic_fields`; per-ticket values are stored separately in `ticket_field_values`. Startup creates these new tables additively. The existing `tickets` table and `TicketRead` response schema are unchanged. Existing tickets without custom values continue to work and return an empty custom-field list.
+
+Supported types are `text`, `textarea`, `number`, `dropdown`, `date` (`YYYY-MM-DD`), and `checkbox`. Field names are lowercase identifiers such as `contact_channel`. Dropdowns require non-empty, unique options, and any default must match the configured type and options. Fields are returned by display order. Deleting a field deactivates it rather than removing its configuration, preserving historical values. Type changes and dropdown-option changes that invalidate stored values are rejected.
+
+### Field Configuration API
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/fields` | Create a field; duplicate names return `409` |
+| `GET /api/fields` | List active fields in display order |
+| `GET /api/fields?include_inactive=true` | Include deactivated fields |
+| `GET /api/fields/{field_id}` | Retrieve a field by ID |
+| `PATCH /api/fields/{field_id}` | Update configuration; invalid merged configurations return `422` |
+| `DELETE /api/fields/{field_id}` | Deactivate the field; returns `204` |
+
+Example dropdown configuration:
+
+```json
+{
+	"field_name": "contact_channel",
+	"field_label": "Contact channel",
+	"field_type": "dropdown",
+	"required": true,
+	"options": ["email", "phone", "web"],
+	"default_value": "email",
+	"placeholder": "Choose a channel",
+	"description": "How the customer contacted support",
+	"is_active": true,
+	"display_order": 10
+}
+```
+
+### Ticket Field Values API
+
+Ticket creation accepts an optional `custom_fields` object keyed by field name. Active required fields must be supplied or have a valid default. Values for unknown or inactive fields, and values that do not match field type or dropdown options, return `422`. Values are inserted or updated without changing the existing ticket response shape.
+
+```json
+{
+	"customer_name": "Morgan Patel",
+	"subject": "Account setting question",
+	"description": "I need help with an account setting.",
+	"category": "account_access",
+	"priority": "medium",
+	"custom_fields": {
+		"contact_channel": "phone"
+	}
+}
+```
+
+Use `GET /api/tickets/{ticket_id}/fields` to retrieve values and `PATCH /api/tickets/{ticket_id}/fields` to upsert selected values:
+
+```json
+{
+	"custom_fields": {
+		"contact_channel": "web"
+	}
+}
+```
+
+The ticket-value table has a unique `(ticket_id, field_id)` constraint. Ticket deletion cascades to its values; field deletion is soft, and historical values remain readable. SQLite foreign-key enforcement is enabled by the existing engine factory for new connections.
+
+## Phase 4.3: Local Knowledge Documents
+
+Document metadata is stored in the additive `knowledge_documents` SQLite table. Uploaded files are stored under the configurable `KNOWLEDGE_STORAGE_DIR` (default `./data/knowledge`, resolved from the backend working directory). Files in `data/knowledge/` are excluded from version control and are not mounted as static assets. API responses intentionally omit the internal storage path.
+
+Configure the local directory and upload limit in `.env`:
+
+```dotenv
+KNOWLEDGE_STORAGE_DIR=./data/knowledge
+MAX_UPLOAD_SIZE_MB=10
+```
+
+The upload endpoint accepts a multipart `file` field with `.pdf`, `.txt`, or `.md` extensions. It enforces the configured byte limit while streaming, validates UTF-8/NUL-free text or PDF header/trailer markers, calculates SHA-256, and writes to a generated UUID filename. Identical content returns `409`; unsupported extensions return `415`, invalid content returns `400`, and oversized files return `413`. Upload failures clean up temporary files, and failed database commits remove the completed file. Deletion safely removes only a generated file directly beneath the configured storage root; metadata deletion succeeds even if that file is already missing.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/knowledge/documents` | Upload one multipart file; creates metadata with status `uploaded` |
+| `GET /api/knowledge/documents` | List document metadata |
+| `GET /api/knowledge/documents/{document_id}` | Retrieve metadata |
+| `DELETE /api/knowledge/documents/{document_id}` | Remove the local file and metadata; returns `204` |
+
+Use the interactive docs at `http://127.0.0.1:8000/docs` to upload a file with the `file` field. Processing states are `uploaded`, `processing`, `processed`, and `failed`. The sections below document local extraction, embeddings, vector indexing, and LLM/RAG processing.
+
+## Phase 4.4: Text Extraction and Chunking
+
+`POST /api/knowledge/documents/{document_id}/process` extracts and normalizes text locally, chunks it, and persists the new chunk set. PDF extraction uses the lightweight `pypdf` library and retains one-based page numbers. Encrypted PDFs that cannot be opened with an empty password, malformed PDFs, missing files, unsupported UTF-8 text, and documents with no extractable text are marked `failed` with an error message. TXT and Markdown use strict UTF-8 decoding; Markdown headings, paragraphs, and fenced-code indentation are preserved.
+
+Chunking is configured with `DOCUMENT_CHUNK_SIZE_TOKENS` (default `500`) and `DOCUMENT_CHUNK_OVERLAP_TOKENS` (default `80`). These counts use a documented lightweight lexical approximation: Unicode word tokens and punctuation marks are counted separately with a regular expression. This is not a model tokenizer, so counts can differ from a future embedding model's tokenizer. The service favors paragraph, line, and sentence boundaries near the target while ensuring every next chunk advances and is non-empty. PDF pages are chunked separately so page references remain accurate.
+
+Chunks are stored in the additive `document_chunks` table with document ID, sequential chunk index, text, optional page number, approximate token count, and creation time. The chunk API supplies the original filename as source metadata. Reprocessing commits a `processing` state and removes the old chunk set before extraction; success commits the replacement set and `processed` state, while recoverable extraction errors persist `failed` and an error. Re-running after a failure is safe and does not create duplicate stale chunks.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/knowledge/documents/{document_id}/process` | Process locally; returns document status and `chunks_created` |
+| `GET /api/knowledge/documents/{document_id}/chunks` | Retrieve chunk text and source/page/index metadata for verification |
+
+Example processing response:
+
+```json
+{
+	"document": {
+		"id": 12,
+		"document_name": "account-guide.pdf",
+		"original_filename": "account-guide.pdf",
+		"file_type": "pdf",
+		"file_size": 18420,
+		"sha256_hash": "...",
+		"processing_status": "processed",
+		"error_message": null,
+		"uploaded_at": "2026-12-03T12:00:00Z",
+		"updated_at": "2026-12-03T12:01:00Z"
+	},
+	"chunks_created": 4
+}
+```
+
+Expected extraction failures return the document with `processing_status: "failed"` and zero created chunks; unknown document IDs return `404`. The route does not expose local storage paths. Source documents are size-limited by the upload setting, text files are decoded incrementally, and PDF page extraction uses pypdf's file-based reader. No embeddings or models are downloaded or loaded.
+
+## Phase 4.5: Local Embeddings
+
+The optional embedding provider uses `sentence-transformers/all-MiniLM-L6-v2` on CPU and produces normalized 384-dimensional float32 vectors. The provider is created without loading weights; it loads only when an embedding request is made. It requires the model directory to exist and uses local-files-only loading, so application startup and embedding requests never download weights.
+
+### Optional Installation and Model Setup
+
+The base `requirements.txt` does not install PyTorch or embedding libraries. From the `backend` directory, install the CPU wheel and optional embedding requirements only when ready to use embeddings:
+
+```powershell
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements-embeddings.txt
+```
+
+Download the public model manually while online:
+
+```powershell
+hf download sentence-transformers/all-MiniLM-L6-v2 --local-dir .\models\all-MiniLM-L6-v2
+```
+
+Set `.env` to the local path:
+
+```dotenv
+EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2
+EMBEDDING_MODEL_REVISION=local
+EMBEDDING_MODEL_PATH=./models/all-MiniLM-L6-v2
+EMBEDDING_DEVICE=cpu
+EMBEDDING_EXPECTED_DIMENSION=384
+EMBEDDING_BATCH_SIZE=4
+EMBEDDING_WINDOW_OVERLAP_TOKENS=32
+```
+
+For offline execution, set `HF_HUB_OFFLINE=1` in the process environment after downloading the files. The provider also passes `local_files_only=True` and a filesystem path; missing model files are recorded as a failed embedding run rather than triggering a download.
+
+On Python 3.12/Windows, the PyTorch CPU wheel is about 121 MiB and the MiniLM weight file is about 87 MiB. Transformers, Sentence Transformers, and their runtime dependencies add more; reserve roughly 1–2 GB for the optional installation and local model files. The 22.7M-parameter model's float32 weights are roughly 87 MiB, with additional PyTorch/runtime and activation memory. The initial batch size is four; keep it small on 8 GB RAM and benchmark before increasing it.
+
+### Embedding API and Versioning
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/knowledge/documents/{document_id}/embed` | Generate missing/current vectors for persisted chunks and return a durable run status |
+| `GET /api/knowledge/documents/{document_id}/embeddings` | List embedding versions and identify the current version per chunk; vector bytes are not returned |
+| `GET /api/knowledge/documents/{document_id}/embedding-runs` | List processing status and errors |
+
+The endpoint uses the actual local model tokenizer and model maximum input length. A long persisted chunk is split into overlapping token-ID windows that cover the complete source chunk without truncation. Window embeddings are averaged and the final vector is L2-normalized. Each vector is stored as compact little-endian float32 bytes.
+
+The additive tables `document_embedding_versions`, `current_document_embeddings`, and `document_embedding_runs` keep historical vectors, identify exactly one current version per chunk, and record processing status. Versions are keyed by source-text hash and model/configuration fingerprint. Repeating an unchanged request reuses stored vectors; source, model artifact/revision, batch, or window configuration changes produce a new version while retaining history.
+
+## Phase 4.6: Local FAISS Vector Search
+
+The project uses `faiss-cpu==1.16.1` with a CPU-only `IndexFlatIP` and L2-normalized 384-dimensional vectors. Inner product therefore represents cosine similarity for indexed and query vectors. FAISS is optional with respect to application startup; the package is loaded lazily only when an index operation or search runs.
+
+Configure storage and search defaults in `.env`:
+
+```dotenv
+FAISS_INDEX_DIR=./data/faiss
+FAISS_SEARCH_DEFAULT_TOP_K=10
+FAISS_SEARCH_MAX_TOP_K=100
+FAISS_INDEX_BATCH_SIZE=128
+```
+
+Install the pinned package into the project environment:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Indexes use generation-specific directories under `FAISS_INDEX_DIR/generations/`. An atomic `manifest.json` points to the complete active generation containing `index.faiss`, `mapping.json`, and `metadata.json`. Files in `data/faiss/` are excluded from Git. Rebuilding reads only current embedding pointers in bounded SQLite batches. Sync also reconciles the index with SQLite and leaves historical embedding records unchanged.
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/knowledge/index/rebuild` | Rebuild the exact current embedding set from SQLite |
+| `POST /api/knowledge/index/sync` | Rebuild only when current mappings/configuration differ |
+| `GET /api/knowledge/index/status` | Report availability, generation, compatibility, and vector count |
+| `POST /api/knowledge/search` | Search a 384-dimensional normalized query vector; accepts optional `document_id` and `top_k` |
+| `POST /api/knowledge/search/text` | Embed a text query locally and return current, eligible chunks using the configured RAG threshold |
+| `GET /api/knowledge/search/config` | Report non-secret text-query length, top-K limits, and configured threshold |
+
+Search example:
+
+```json
+{
+  "query_vector": [0.0, 0.0],
+  "top_k": 10,
+  "document_id": null
+}
+```
+
+The vector example above is invalid because a real query must contain exactly 384 finite, L2-normalized values. The text-search endpoint instead accepts `{"query": "VPN connection issue", "top_k": 5}` and uses the already-installed local embedding model. It checks current embedding pointers and does not rebuild or synchronize the index. If the configured threshold is unset, returned relevance is explicitly unassessed. Search scores are descending inner-product/cosine scores; they are not probabilities or evidence of factual correctness. Missing or corrupt index files are reported as unavailable and require deliberate recovery.
+
+The FAISS wheel is roughly 16–18 MiB. The index stores 384 float32 values per vector, or 1,536 bytes per vector, plus mapping and native index overhead. On an 8 GB machine, rebuild and sync use bounded database batches and exact CPU search; no embedding model is loaded for these operations.
+
+## Phase 3 AI Architecture
+
+`app/services/ticket_intelligence.py` implements a deterministic keyword baseline. Category classification counts keyword and phrase matches across the subject and description for `account_access`, `billing`, `technical_issue`, and `product_inquiry`; unmatched tickets use `general_inquiry`. The confidence score is a heuristic based on match count and separation from the next category. It is not a calibrated probability and has not been evaluated against a labeled dataset.
+
+## Local ML Solution Prediction
+
+The separate local solution predictor uses scikit-learn TF-IDF word bigrams and character n-grams, followed by cosine nearest-neighbor retrieval over synthetic labeled support examples. It returns a one-line reference solution and synthetic matched-example identifiers. The similarity is not a probability, confidence estimate, or accuracy. Scores below the provisional `0.25` threshold abstain and do not replace the ticket's existing suggestion. The model contains no real customer data and is not trained on production approvals.
+
+Install the declared requirements in the backend virtual environment, then train once from the backend directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.train_solution_model
+.\.venv\Scripts\python.exe -m scripts.evaluate_solution_model
+```
+
+Training first evaluates a stratified 80/20 split with seed 42, then fits the deployment artifact on all labeled examples. The JSON artifact defaults to `models/solution_predictor/v1.json`, which is ignored by Git; training refuses to overwrite an existing artifact. Use `--output` to choose a new path and `SOLUTION_MODEL_PATH` to select it in the backend process. Artifacts contain validated vocabulary and TF-IDF weights, not executable pickle data, and require the same scikit-learn version used for training. A missing, corrupt, or incompatible model reports unavailable rather than silently using rules.
+
+The synthetic v1 dataset has 84 labeled examples across 12 solution classes and six unrelated examples. On its current 17-example held-out split, measured top-1 and top-3 class accuracy and MRR@3 were 1.0, coverage was 1.0, and 0 of 6 unrelated examples were accepted at threshold 0.25. These small, closely related synthetic examples do not establish real-world generalization, calibrated confidence, or production suitability. The evaluation command recomputes these numbers; abstained examples count as misses in accuracy and MRR.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/ml/solution/health` | Report local model availability without exposing its filesystem path |
+| `POST /api/tickets/{ticket_id}/predict-solution` | Explicitly run ML; persist a non-abstained suggestion and prediction provenance |
+| `GET /api/tickets/{ticket_id}/solution-prediction` | Read the latest prediction and whether it still matches the ticket and saved suggestion |
+
+After creating a ticket, select **Predict ML solution** in its detail view. The existing **Suggest solution** action remains explicitly rule-based and can replace a saved suggestion; its use supersedes ML provenance. The generated RAG draft remains separate and requires human review. Ticket or suggestion changes during ML inference return `409` instead of overwriting concurrent edits.
+
+The new `solution_prediction_runs` table is additive: startup uses SQLAlchemy `create_all` and does not alter existing ticket columns. Back up the database and verify the new version on a copy before upgrading an existing deployment. `create_all` does not migrate an already-existing incompatible table; stop and plan a reviewed migration if one exists. Automated tests use temporary databases and never perform this upgrade on existing data.
+
+Priority prediction uses explicit critical, high, and low urgency phrases plus the category as a fallback signal. It also returns a rule-strength heuristic, not a statistically calibrated confidence. When no strong signal is present it predicts `medium`. The existing manually entered priority is preserved unless the prediction endpoint is explicitly called. `urgent` remains accepted for compatibility with existing tickets; the predictor emits `critical` for its highest urgency level.
+
+Solution suggestions are category-specific safe templates that request useful diagnostic or transaction details without asserting company policy or requiring secrets. The response draft uses the customer name, subject, ticket details, and suggestion. It avoids guarantees and remains in `generated_response` for human review; no messages are sent. If key details are absent, the service asks for clarification instead of inventing instructions.
+
+### AI Endpoints
+
+All endpoints use `POST /api/tickets/{ticket_id}/...`, return `404` when the ticket is missing, and persist their result:
+
+`GET /api/tickets/{ticket_id}` returns the current ticket or `404`. Dynamic values remain available separately through `GET /api/tickets/{ticket_id}/fields`.
+
+| Endpoint | Result |
+| --- | --- |
+| `/api/tickets/{ticket_id}/classify` | `predicted_category`, `confidence_score`; updates the ticket category |
+| `/api/tickets/{ticket_id}/predict-priority` | `predicted_priority`, `confidence_score`; updates priority only on explicit request |
+| `/api/tickets/{ticket_id}/generate-solution` | `predicted_solution`; stores the suggestion |
+| `/api/tickets/{ticket_id}/generate-response` | `generated_response`; stores a draft and creates a solution first |
+
+### Final Response Approval
+
+`POST /api/tickets/{ticket_id}/final-response` accepts a human-approved response, saves it as `final_response`, marks the ticket `resolved`, and leaves the generated draft and predicted solution unchanged. The response is required, trimmed, limited to 10,000 characters, and rejects additional fields. An identical submission to an already-resolved ticket is idempotent. Replacing an existing response requires `replace_existing: true` and the `review_token` returned by a fresh ticket read as `expected_review_token`; stale review tokens or concurrent updates return `409`. Clients should also send `expected_updated_at`. Closed tickets cannot be resolved through this action. The frontend fetches the latest ticket before confirmation and preserves unsent editor text when it detects changes.
+
+Example request:
+
+```json
+{
+	"final_response": "Please retry the password reset flow and reply with any error shown."
+}
+```
+
+Example classification response:
+
+```json
+{
+	"predicted_category": "billing",
+	"confidence_score": 0.94
+}
+```
+
+Example priority response:
+
+```json
+{
+	"predicted_priority": "high",
+	"confidence_score": 0.82
+}
+```
+
+Create a ticket with `POST /api/tickets` before invoking an AI endpoint:
+
+```json
+{
+	"customer_name": "Jordan Lee",
+	"subject": "Unexpected invoice charge",
+	"description": "I was charged twice for my subscription.",
+	"category": "general_inquiry",
+	"priority": "medium"
+}
+```
+
+### Limitations
+
+- The keyword baseline is not a trained machine-learning model and may misclassify wording it does not recognize.
+- Confidence scores indicate rule-match strength only; they are not accuracy estimates.
+- The separate solution predictor is trained on synthetic examples; its metrics do not establish real-world generalization.
+- The non-RAG response-template endpoint remains separate from local Ollama/RAG response generation.
+- Review AI results before using them in customer communications; human approval is required for final responses.
+
+## Phase 4.7: Local Ollama LLM
+
+Ollama must remain a separate local process. The backend connects to `OLLAMA_BASE_URL` through HTTPX and does not load a model during FastAPI startup.
+
+```dotenv
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=llama3.2:3b
+OLLAMA_CONNECTION_TIMEOUT_SECONDS=3
+OLLAMA_GENERATION_TIMEOUT_SECONDS=90
+OLLAMA_MAX_PROMPT_CHARS=12000
+OLLAMA_MAX_OUTPUT_TOKENS=800
+OLLAMA_TEMPERATURE=0.2
+OLLAMA_TOP_P=0.9
+OLLAMA_KEEP_ALIVE=5m
+OLLAMA_NUM_CTX=4096
+```
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/llm/health` | Ollama version and configured-model availability |
+| `GET /api/llm/models` | Local model names and metadata |
+| `POST /api/llm/generate` | Generate text from a supplied prompt without ticket or RAG integration |
+
+Example generation request:
+
+```json
+{
+  "prompt": "Write a polite draft acknowledging a password-reset error.",
+  "options": {
+    "temperature": 0.2,
+    "top_p": 0.9,
+    "max_output_tokens": 800,
+    "num_ctx": 4096
+  }
+}
+```
+
+The provider uses Ollama `/api/chat` with `stream=false`, bounded prompts/options, one in-flight generation, 5-minute keep-alive, and no cloud fallback. It returns only usable text and generation metadata; internal prompts and stack traces are not exposed. Missing models return `409`, unavailable Ollama returns `503`, timeouts return `504`, and malformed/server responses return `502`.
+
+Automated tests mock HTTPX. For an explicit real-model check, set `OLLAMA_LIVE_SMOKE=1` and run:
+
+```powershell
+$env:OLLAMA_LIVE_SMOKE="1"
+pytest tests/test_ollama_integration.py::test_real_llama32_3b_smoke -q
+Remove-Item Env:OLLAMA_LIVE_SMOKE
+```
+
+The Ollama 3B model is approximately 2 GB on disk. On a 16 GB physical-memory system, retain capacity for FastAPI, FAISS, Python, Windows, and model runtime; generation uses CPU by default and 4096 context. No model weights are downloaded by application startup or ordinary tests.
+
+## RAG Citation Validation
+
+For sufficient evidence, RAG output that contains a company-specific claim or procedure must cite at least one allowed source included in the prompt. Citation-free output is limited to clarification-only questions or safe recommendations for further investigation; insufficient-evidence runs use the static investigation response without calling Ollama. Source IDs and metadata are generated and validated server-side, and cited IDs are mapped to source snapshot rows in the generation response. Invalid or missing required citations fail the run without replacing the existing draft.
+
+Citation validation is structural, not semantic: the system checks that a cited ID belongs to an included source snapshot, but does not prove that the source entails every statement in the response. Similarity scores and citation presence are not proof of factual correctness. Human review remains required.
+
+Optional dynamic fields are excluded from RAG by default. An operator may set `RAG_ALLOWED_DYNAMIC_FIELD_NAMES` to a JSON array of reviewed non-sensitive field names; an agent must also explicitly select each allowed field. Recognized sensitive names are filtered even when configured. Name filtering and redaction are heuristic, not a guarantee: a benign-looking field, ticket text, or document can still contain unrecognized sensitive information. Do not configure sensitive fields, review content before generation, and do not treat this as a production privacy boundary.
+
+## Sample Knowledge Base
+
+The repository includes five synthetic Markdown documents in `../sample_knowledge/`. Upload them through the Knowledge base UI or document API, process each document, generate embeddings, and synchronize the FAISS index. They cover password recovery, VPN troubleshooting, billing, refunds, and account-support escalation and contain no real customer data.
+
+Use isolated storage and a temporary database while testing these documents. Do not rebuild or synchronize a production FAISS index.
+
+## Setup
+
+Run these commands in PowerShell from the `backend` directory:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+The default SQLite database is created at `backend/data/tickets.db` when the application starts. Set `DATABASE_URL` in `.env` to use another SQLite path, for example `sqlite:///./data/local.db`.
+
+## Run the Backend
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+The health endpoint is available at `http://127.0.0.1:8000/api/health`. Interactive API documentation is at `http://127.0.0.1:8000/docs`.
+
+## Run Tests
+
+```powershell
+pytest
+```
+
+Tests create temporary SQLite databases and do not use the configured application database.

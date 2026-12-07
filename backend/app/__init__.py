@@ -1,0 +1,1 @@
+"""Application package for the ticket response backend."""
