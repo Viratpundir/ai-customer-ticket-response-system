@@ -100,7 +100,6 @@ export function analyzeRagEvidence(
     return { citationId, occurrence: index + 1, status, targetRecordId };
   });
 
-  const citedIds = new Set(response.source_references);
   const sourceEntries = response.rag_run.sources.map((snapshot) => {
     const attributions = attributionsByRecordId.get(snapshot.id) ?? [];
     const sourceIds = [...new Set(attributions.map((attribution) => attribution.source_id))];
@@ -146,12 +145,6 @@ export function analyzeRagEvidence(
   ).length;
   if (missingSnapshotAttributions > 0) {
     warnings.push(`${missingSnapshotAttributions} attribution record(s) have no matching source snapshot.`);
-  }
-  const unreferencedAttributions = response.source_attributions.filter(
-    (attribution) => !citedIds.has(attribution.source_id),
-  ).length;
-  if (unreferencedAttributions > 0) {
-    warnings.push(`${unreferencedAttributions} attribution record(s) have no corresponding response citation.`);
   }
   const unattributedSnapshots = response.rag_run.sources.filter(
     (snapshot) => !attributionsByRecordId.has(snapshot.id),

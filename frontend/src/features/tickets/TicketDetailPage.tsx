@@ -321,7 +321,7 @@ export function TicketDetailPage({ workspaceOnly = false }: { workspaceOnly?: bo
         <div className="min-w-0 space-y-5">
           <TicketAIActions onTicketUpdated={setTicketOverride} ticket={ticket} />
 
-          <TicketFinalResponseEditor onTicketUpdated={setTicketOverride} ticket={ticket} />
+          <TicketFinalResponseEditor key={ticket.id} onTicketUpdated={setTicketOverride} ticket={ticket} />
         </div>
       </div>
     </div>

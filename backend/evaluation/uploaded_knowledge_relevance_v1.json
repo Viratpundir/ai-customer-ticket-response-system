@@ -1,0 +1,28 @@
+{
+  "dataset_version": "uploaded-knowledge-relevance-v1",
+  "description": "Small synthetic diagnostic set for the five uploaded support guides. Labels describe whether a chunk can support a reliable next step, not merely topic similarity. Not a production calibration set.",
+  "cases": [
+    {"case_id":"password-reset","category":"password","query":"How can I reset my forgotten password?","expected_source_keys":["password_recovery:0","password_recovery:1"],"scenario_tags":["standard"]},
+    {"case_id":"password-email-missing","category":"password","query":"The password reset email has not arrived. What should I check?","expected_source_keys":["password_recovery:0","password_recovery:1"],"scenario_tags":["standard"]},
+    {"case_id":"vpn-connection","category":"vpn","query":"My corporate VPN is not connecting.","expected_source_keys":["vpn_troubleshooting:0","vpn_troubleshooting:1"],"scenario_tags":["standard"]},
+    {"case_id":"vpn-disconnecting","category":"vpn","query":"The corporate VPN disconnects repeatedly when I switch networks. What details should I provide?","expected_source_keys":["vpn_troubleshooting:0","vpn_troubleshooting:1"],"scenario_tags":["standard"]},
+    {"case_id":"billing-double-charge","category":"billing","query":"I was charged twice for my purchase.","expected_source_keys":["billing_and_payments:0","billing_and_payments:1"],"scenario_tags":["standard"]},
+    {"case_id":"billing-review","category":"billing","query":"My invoice amount does not match the payment. What information should I send for a billing review?","expected_source_keys":["billing_and_payments:0","billing_and_payments:1"],"scenario_tags":["standard"]},
+    {"case_id":"refund-request","category":"refund","query":"How do I request a refund?","expected_source_keys":["refund_policy:0","refund_policy:1"],"scenario_tags":["standard"]},
+    {"case_id":"refund-review","category":"refund","query":"What order details do you need to review my refund request?","expected_source_keys":["refund_policy:0","refund_policy:1"],"scenario_tags":["standard"]},
+    {"case_id":"escalation-unresolved","category":"escalation","query":"The issue is still unresolved after basic troubleshooting. What should the support agent include in an escalation handoff?","expected_source_keys":["account_escalation:0","account_escalation:1"],"scenario_tags":["standard"]},
+    {"case_id":"escalation-security","category":"escalation","query":"I suspect an account compromise. Should this be escalated as a security-sensitive incident?","expected_source_keys":["account_escalation:0","account_escalation:1"],"scenario_tags":["standard"]},
+    {"case_id":"unrelated-tomatoes","category":"unrelated","query":"How do I grow tomatoes on the International Space Station?","expected_source_keys":[],"scenario_tags":["no_evidence"]},
+    {"case_id":"unrelated-cooking","category":"unrelated","query":"How long should I bake a sourdough loaf?","expected_source_keys":[],"scenario_tags":["no_evidence"]},
+    {"case_id":"unrelated-astronomy","category":"unrelated","query":"What is the chemical composition of Saturn's rings?","expected_source_keys":[],"scenario_tags":["no_evidence"]},
+    {"case_id":"unrelated-gardening","category":"unrelated","query":"Which soil is best for growing carrots?","expected_source_keys":[],"scenario_tags":["no_evidence"]},
+    {"case_id":"unrelated-music","category":"unrelated","query":"How do I tune a violin?","expected_source_keys":[],"scenario_tags":["no_evidence"]},
+    {"case_id":"unrelated-geography","category":"unrelated","query":"What is the capital city of Argentina?","expected_source_keys":[],"scenario_tags":["no_evidence"]},
+    {"case_id":"ambiguous-not-working","category":"ambiguous","query":"It does not work. Please fix it.","expected_source_keys":[],"scenario_tags":["no_evidence","hard_negative"]},
+    {"case_id":"ambiguous-help","category":"ambiguous","query":"I need help with something.","expected_source_keys":[],"scenario_tags":["no_evidence","hard_negative"]},
+    {"case_id":"ambiguous-access","category":"ambiguous","query":"I cannot get in. Is it my payment, password, or VPN?","expected_source_keys":[],"scenario_tags":["no_evidence","hard_negative"]},
+    {"case_id":"unsupported-refund-deadline","category":"unsupported_policy","query":"What is the exact number of days in this company's refund eligibility window?","expected_source_keys":[],"scenario_tags":["no_evidence","hard_negative"]},
+    {"case_id":"unsupported-refund-fee","category":"unsupported_policy","query":"What exact restocking fee percentage will be deducted from my refund?","expected_source_keys":[],"scenario_tags":["no_evidence","hard_negative"]},
+    {"case_id":"unsupported-escalation-time","category":"unsupported_policy","query":"Exactly how many hours does the escalation team guarantee before resolving my account issue?","expected_source_keys":[],"scenario_tags":["no_evidence","hard_negative"]}
+  ]
+}

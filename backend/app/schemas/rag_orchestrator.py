@@ -7,6 +7,8 @@ from app.schemas.rag import (
     RAGContextAssessment,
     RAGRetrievalAssessment,
     TicketRAGSourceRead,
+    RAGAbstentionReason,
+    TicketRAGEvidenceExcerpt,
 )
 
 SourceIdentifier = Annotated[
@@ -58,6 +60,8 @@ class TicketRAGOrchestrationRead(BaseModel):
     insufficient_evidence: bool
     retrieval_assessment: RAGRetrievalAssessment
     evidence_assessment: RAGContextAssessment
+    abstention_reason: RAGAbstentionReason | None = None
+    accepted_evidence: list[TicketRAGEvidenceExcerpt] = Field(default_factory=list)
     embedding_duration_ms: int = Field(ge=0)
     retrieval_duration_ms: int = Field(ge=0)
     generation_duration_ms: int = Field(ge=0)

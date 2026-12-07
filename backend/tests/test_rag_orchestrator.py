@@ -859,11 +859,82 @@ def test_complete_pipeline_uses_real_deterministic_faiss_index(orchestrator_env)
     assert ollama.prompts
 
 
+@pytest.mark.parametrize("threshold", [None, 0.5])
+def test_real_retrieval_gate_blocks_unassessed_or_rejected_evidence(
+    orchestrator_env, threshold: float | None
+) -> None:
+    factory, settings = orchestrator_env
+    settings.rag_retrieval_min_similarity = threshold
+
+    class UnrelatedQueryProvider(FakeEmbeddingProvider):
+        def embed_chunks(self, texts, *, batch_size, window_overlap_tokens):
+            return [[-1.0] + [0.0] * 383 for _ in texts]
+
+    provider = UnrelatedQueryProvider()
+    ollama = FakeOllamaClient()
+    with factory() as session:
+        ticket = create_ticket(session)
+        ticket.subject = "How do I grow tomatoes on the International Space Station?"
+        ticket.description = "I need gardening advice."
+        session.commit()
+        rows = create_sources(session, ["Never invent a company refund deadline."])
+        add_current_embedding(session, settings, provider, rows[0][1])
+        rebuild_local_index(
+            session, index_directory=settings.faiss_index_dir, dimension=384, batch_size=4
+        )
+        result = asyncio.run(
+            orchestrate_ticket_rag(session, ticket.id, provider, ollama, settings)
+        )
+
+    assert ollama.prompts == []
+    assert result.status == "insufficient_evidence"
+    assert result.retrieval_sufficient is False
+    assert result.human_investigation_recommended is True
+    assert result.source_references == []
+    assert all(not source.included_in_prompt for source in result.sources)
+    assert result.generated_response == SAFE_INVESTIGATION_RESPONSE
+
+
+def test_real_retrieval_only_passes_and_cites_accepted_evidence(orchestrator_env) -> None:
+    factory, settings = orchestrator_env
+    provider = FakeEmbeddingProvider()
+    ollama = FakeOllamaClient()
+    with factory() as session:
+        ticket = create_ticket(session)
+        rows = create_sources(
+            session,
+            ["Restart the VPN client and retry the connection.", "REJECTED_POLICY_SENTINEL"],
+        )
+        for _, chunk in rows:
+            add_current_embedding(session, settings, provider, chunk)
+        pointer = session.get(CurrentDocumentEmbedding, rows[1][1].id)
+        rejected_embedding = session.get(DocumentEmbeddingVersion, pointer.embedding_id)
+        rejected_embedding.vector_data = struct.pack("<384f", -1.0, *([0.0] * 383))
+        session.commit()
+        rebuild_local_index(
+            session, index_directory=settings.faiss_index_dir, dimension=384, batch_size=4
+        )
+        result = asyncio.run(
+            orchestrate_ticket_rag(session, ticket.id, provider, ollama, settings)
+        )
+
+    assert result.status == "completed"
+    assert result.source_references == ["S1"]
+    assert len(result.sources) == 1
+    assert result.sources[0].chunk_id == rows[0][1].id
+    assert result.sources[0].included_in_prompt is True
+    assert ollama.prompts
+    assert all("REJECTED_POLICY_SENTINEL" not in prompt for prompt in ollama.prompts)
+
+
 @pytest.mark.skipif(
     os.getenv("RUN_LOCAL_OLLAMA_RAG_TEST") != "1",
     reason="Set RUN_LOCAL_OLLAMA_RAG_TEST=1 to call the configured local Ollama model.",
 )
-def test_optional_real_local_ollama_orchestration(orchestrator_env, monkeypatch) -> None:
+@pytest.mark.parametrize("omitted_source_count", [0, 1], ids=["S1", "S2-after-omission"])
+def test_optional_real_local_ollama_orchestration(
+    orchestrator_env, monkeypatch, omitted_source_count: int
+) -> None:
     from app.services.ollama_client import OllamaClient
 
     factory, settings = orchestrator_env
@@ -880,12 +951,44 @@ def test_optional_real_local_ollama_orchestration(orchestrator_env, monkeypatch)
         num_ctx=settings.ollama_num_ctx,
         max_concurrency=1,
     )
+    raw_responses: list[str] = []
+    real_generate = ollama.generate
+
+    async def record_generation(prompt: str, **kwargs):
+        generation = await real_generate(prompt, **kwargs)
+        raw_responses.append(generation.response)
+        return generation
+
+    monkeypatch.setattr(ollama, "generate", record_generation)
     with factory() as session:
         ticket = create_ticket(session)
-        rows = create_sources(session, ["Restart the VPN client and retry the connection."])
+        rows = create_sources(
+            session,
+            [""] * omitted_source_count + ["Restart the VPN client and retry the connection."],
+        )
         mock_retrieval(monkeypatch, make_retrieval(rows))
+        expected_source_id = f"S{omitted_source_count + 1}"
 
-        result = execute(session, ticket.id, settings, ollama)
+        try:
+            result = execute(session, ticket.id, settings, ollama)
+        except TicketRAGOrchestrationError as error:
+            pytest.fail(f"{error.error_code}; actual Ollama responses: {raw_responses}")
+        session.expire_all()
+        persisted_ticket = session.get(Ticket, ticket.id)
 
-    assert result.status in {"completed", "insufficient_evidence"}
-    assert result.generated_response
+        assert result.status == "completed", raw_responses
+        assert result.source_references == [expected_source_id], raw_responses
+        assert "restart" in result.generated_response.casefold(), raw_responses
+        assert json.loads(raw_responses[-1])["source_references"] == [expected_source_id]
+        included_sources = [source for source in result.sources if source.included_in_prompt]
+        assert len(included_sources) == 1
+        assert included_sources[0].chunk_id == rows[-1][1].id
+        included_attributions = [
+            source for source in result.source_attributions if source.included_in_prompt
+        ]
+        assert len(included_attributions) == 1
+        assert included_attributions[0].source_id == expected_source_id
+        assert included_attributions[0].source_record_id == included_sources[0].id
+        assert persisted_ticket.generated_response == result.generated_response
+        assert persisted_ticket.final_response == "Already approved final response"
+        assert persisted_ticket.status == "in_progress"

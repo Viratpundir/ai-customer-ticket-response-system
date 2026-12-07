@@ -1,4 +1,5 @@
 from sqlalchemy.engine import Engine
+from sqlalchemy import inspect
 
 from app.db.base import Base
 from app.models.document_chunk import DocumentChunk  # noqa: F401
@@ -17,3 +18,10 @@ from app.models.ticket_field_value import TicketFieldValue  # noqa: F401
 
 def initialize_database(engine: Engine) -> None:
     Base.metadata.create_all(bind=engine)
+    if "result_snapshot" not in {
+        column["name"] for column in inspect(engine).get_columns("ticket_rag_runs")
+    }:
+        raise RuntimeError(
+            "RAG snapshot migration required. Back up the database, then run "
+            "python -m scripts.migrate_rag_snapshots --database-url <database-url>."
+        )

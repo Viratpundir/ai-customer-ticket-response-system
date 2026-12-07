@@ -15,6 +15,24 @@ from app.models.ticket import Ticket
 from app.schemas.rag import TicketRAGRunCreate, TicketRAGRunRead, TicketRAGSourceCreate
 
 
+def test_snapshot_migration_is_additive_idempotent_and_preserves_legacy_rows(tmp_path):
+    from sqlalchemy import text
+    from app.db.session import create_database_engine
+    from scripts.migrate_rag_snapshots import migrate_rag_snapshots
+
+    engine = create_database_engine(f"sqlite:///{tmp_path / 'legacy.db'}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE ticket_rag_runs (id INTEGER PRIMARY KEY, status TEXT)"))
+            connection.execute(text("INSERT INTO ticket_rag_runs VALUES (7, 'completed')"))
+        assert migrate_rag_snapshots(engine) is True
+        assert migrate_rag_snapshots(engine) is False
+        with engine.connect() as connection:
+            assert tuple(connection.execute(text("SELECT id, status, result_snapshot FROM ticket_rag_runs")).one()) == (7, "completed", None)
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture
 def session_factory(tmp_path):
     settings = Settings(database_url=f"sqlite:///{tmp_path / 'rag_test.db'}")

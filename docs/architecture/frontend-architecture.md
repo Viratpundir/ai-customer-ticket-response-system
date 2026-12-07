@@ -19,4 +19,12 @@ Vite proxies `/api` to `DEV_API_PROXY_TARGET` when configured. Production builds
 
 ## Human review
 
-Ticket pages fetch current ticket state before opening final-response confirmation. Review tokens and ticket timestamps are sent to the backend. Unsaved editor text is preserved when server state changes.
+Ticket pages fetch current ticket state before opening final-response confirmation. Review tokens and ticket timestamps are sent to the backend. AI mutations refresh the full ticket rather than retaining stale review metadata. Changed content invalidates an open preview; a 409 refreshes the ticket and requires renewed review without automatically resubmitting. Unsaved editor text is preserved during in-page conflicts, not autosaved across reloads.
+
+## RAG history
+
+The RAG panel hydrates the saved result through the history GET endpoint after
+reload. It keeps the original RAG draft, accepted excerpts and source/citation
+mapping separate from later human edits. Legacy incomplete snapshots are
+labelled unavailable; citations are never reconstructed. Abstention messages
+use backend reasons rather than guessing from threshold values or HTTP status.

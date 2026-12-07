@@ -330,6 +330,21 @@ def test_final_response_rejects_stale_review_and_closed_ticket(client: TestClien
     assert client.post(endpoint, json={"final_response": "Approved response."}).status_code == 409
 
 
+def test_changed_draft_requires_renewed_review_and_retry_is_idempotent(client: TestClient) -> None:
+    ticket = create_ticket(client)
+    endpoint = f"/api/tickets/{ticket['id']}/final-response"
+    assert client.post(f"/api/tickets/{ticket['id']}/generate-response").status_code == 200
+    stale = {"final_response": "My preserved human edit.", "expected_updated_at": ticket["updated_at"], "expected_review_token": ticket["review_token"]}
+    assert client.post(endpoint, json=stale).status_code == 409
+    refreshed = client.get(f"/api/tickets/{ticket['id']}").json()
+    assert refreshed["final_response"] is None
+    renewed = {**stale, "expected_updated_at": refreshed["updated_at"], "expected_review_token": refreshed["review_token"]}
+    accepted = client.post(endpoint, json=renewed)
+    assert accepted.status_code == 200
+    assert accepted.json()["generated_response"] == refreshed["generated_response"]
+    assert client.post(endpoint, json=renewed).json() == accepted.json()
+
+
 def test_review_token_detects_changed_ticket_with_same_timestamp(client: TestClient) -> None:
     from sqlalchemy import update
 

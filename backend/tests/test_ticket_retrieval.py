@@ -655,8 +655,11 @@ def test_application_startup_does_not_load_embedding_model(tmp_path: Path) -> No
         assert client.app.state.embedding_provider._model is None
 
 
-def test_text_search_uses_local_index_and_respects_configured_threshold(tmp_path: Path) -> None:
-    settings = Settings(_env_file=None, database_url=f"sqlite:///{tmp_path / 'search.db'}", knowledge_storage_dir=tmp_path / "knowledge", faiss_index_dir=tmp_path / "faiss", rag_retrieval_min_similarity=0.5)
+@pytest.mark.parametrize("threshold", [None, 0.5])
+def test_text_search_uses_local_index_and_respects_configured_threshold(
+    tmp_path: Path, threshold: float | None
+) -> None:
+    settings = Settings(_env_file=None, database_url=f"sqlite:///{tmp_path / 'search.db'}", knowledge_storage_dir=tmp_path / "knowledge", faiss_index_dir=tmp_path / "faiss", rag_retrieval_min_similarity=threshold)
     app = create_app(settings)
     provider = FakeEmbeddingProvider()
     app.state.embedding_provider = provider
@@ -669,19 +672,34 @@ def test_text_search_uses_local_index_and_respects_configured_threshold(tmp_path
         assert response.status_code == 200
         payload = response.json()
         assert payload["assessment"] == "results_available"
-        assert payload["relevance_assessed"] is True
-        assert payload["similarity_threshold"] == 0.5
+        assert payload["relevance_assessed"] is (threshold is not None)
+        assert payload["similarity_threshold"] == threshold
         assert payload["results"][0]["document_id"] == document_id
         assert payload["results"][0]["chunk_id"] == chunk_id
         assert payload["results"][0]["document_filename"] == "guide-1.txt"
         assert payload["results"][0]["chunk_text"] == "VPN connection troubleshooting steps"
-        assert "raw_candidates" not in payload
+        assert payload["raw_candidates"] == payload["results"]
+        assert payload["accepted_evidence"] == (payload["results"] if threshold is not None else [])
+        assert payload["evidence_sufficient"] is (threshold is not None)
+        assert "embedding_version_id" not in payload["raw_candidates"][0]
+        assert "storage_path" not in response.text
         provider.vector = [-value for value in provider.vector]
         unrelated = client.post("/api/knowledge/search/text", json={"query": "Unrelated synthetic question", "top_k": 3})
         assert unrelated.status_code == 200
-        assert unrelated.json()["assessment"] == "insufficient_evidence"
-        assert unrelated.json()["results"] == []
-        assert unrelated.json()["threshold_rejected_count"] == 1
+        rejected = unrelated.json()
+        assert rejected["assessment"] == ("insufficient_evidence" if threshold is not None else "results_available")
+        assert len(rejected["results"]) == (0 if threshold is not None else 1)
+        assert rejected["threshold_rejected_count"] == (1 if threshold is not None else 0)
+        assert len(rejected["raw_candidates"]) == 1
+        assert rejected["accepted_evidence"] == []
+        assert rejected["evidence_sufficient"] is False
+        if threshold is not None:
+            provider.vector = [-value for value in provider.vector]
+            settings.rag_retrieval_min_accepted_sources = 2
+            partial = client.post("/api/knowledge/search/text", json={"query": "VPN", "top_k": 3}).json()
+            assert partial["assessment"] == "partial"
+            assert len(partial["accepted_evidence"]) == 1
+            assert partial["evidence_sufficient"] is False
 
 
 def test_text_search_validates_input_and_sanitizes_service_failures(tmp_path: Path, monkeypatch) -> None:

@@ -216,8 +216,35 @@ class LocalSentenceTransformerProvider:
         if window_overlap_tokens >= max_content_tokens:
             raise ValueError("Embedding window overlap must be smaller than the content window.")
 
-        all_windows: list[tuple[int, list[int]]] = []
+        all_windows: list[tuple[int, dict[str, list[int]]]] = []
+        prepare_for_model = getattr(tokenizer, "prepare_for_model", None)
         for chunk_index, text in enumerate(texts):
+            if not callable(prepare_for_model):
+                encoded = tokenizer(
+                    text,
+                    add_special_tokens=True,
+                    truncation=True,
+                    max_length=self.max_input_tokens,
+                    stride=window_overlap_tokens,
+                    return_overflowing_tokens=True,
+                    return_attention_mask=True,
+                )
+                for window_index in range(len(encoded["input_ids"])):
+                    features = {
+                        name: encoded[name][window_index]
+                        for name in tokenizer.model_input_names
+                        if name in encoded
+                    }
+                    if (
+                        len(features["input_ids"]) > self.max_input_tokens
+                        or sum(features["attention_mask"])
+                        <= tokenizer.num_special_tokens_to_add(pair=False)
+                    ):
+                        raise EmbeddingInferenceError("Invalid tokenizer overflow window.")
+                    all_windows.append((chunk_index, features))
+                if not encoded["input_ids"]:
+                    raise EmbeddingInferenceError("Cannot embed an empty chunk.")
+                continue
             token_ids = tokenizer(
                 text,
                 add_special_tokens=False,
@@ -231,39 +258,24 @@ class LocalSentenceTransformerProvider:
             )
             if not windows:
                 raise EmbeddingInferenceError("Cannot embed an empty chunk.")
-            all_windows.extend((chunk_index, window) for window in windows)
+            all_windows.extend(
+                (
+                    chunk_index,
+                    prepare_for_model(
+                        window,
+                        add_special_tokens=True,
+                        truncation=False,
+                        return_attention_mask=True,
+                    ),
+                )
+                for window in windows
+            )
 
         window_vectors: list[list[list[float]]] = [[] for _ in texts]
         try:
             for start in range(0, len(all_windows), batch_size):
                 batch = all_windows[start : start + batch_size]
-                encoded_features = []
-                prepare_for_model = getattr(tokenizer, "prepare_for_model", None)
-                for _, token_ids in batch:
-                    if callable(prepare_for_model):
-                        features = prepare_for_model(
-                            token_ids,
-                            add_special_tokens=True,
-                            truncation=False,
-                            return_attention_mask=True,
-                        )
-                    else:
-                        window_text = tokenizer.decode(
-                            token_ids,
-                            skip_special_tokens=True,
-                            clean_up_tokenization_spaces=False,
-                        )
-                        features = tokenizer(
-                            window_text,
-                            add_special_tokens=True,
-                            truncation=False,
-                            return_attention_mask=True,
-                        )
-                        if len(features["input_ids"]) > self.max_input_tokens:
-                            raise EmbeddingInferenceError(
-                                "A token window exceeded the model input limit after re-tokenization."
-                            )
-                    encoded_features.append(features)
+                encoded_features = [features for _, features in batch]
                 model_features = tokenizer.pad(
                     encoded_features, padding=True, return_tensors="pt"
                 )

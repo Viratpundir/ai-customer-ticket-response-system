@@ -7,6 +7,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    JSON,
     String,
     UniqueConstraint,
 )
@@ -61,6 +62,7 @@ class TicketRAGRun(Base):
         String(32), nullable=False, default="pending", index=True
     )
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    result_snapshot: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     embedding_duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     retrieval_duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     generation_duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -13,8 +13,9 @@ import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import { notifyApiError } from "@/hooks/use-api-error";
 import { fieldQueryKeys, ragQueryKeys, ticketQueryKeys } from "@/features/tickets/query-keys";
-import { mergeTicketIntoCache } from "@/features/tickets/ticket-cache";
-import { generateRagResponse, getRAGContextPolicy } from "@/services/rag";
+import { mergeTicketIntoCache, refreshTicketInCache } from "@/features/tickets/ticket-cache";
+import { generateRagResponse, getRAGContextPolicy, getRagHistory } from "@/services/rag";
+import { abstentionMessage, ragFailureMessage } from "@/lib/rag-messages";
 import { listDynamicFields } from "@/services/fields";
 import { ApiError, ApiTimeoutError } from "@/services/api";
 import { RagEvidenceViewer } from "@/features/tickets/RagEvidenceViewer";
@@ -23,6 +24,7 @@ import type {
   RAGRetrievalAssessment,
   Ticket,
   TicketRAGGenerationResponse,
+  TicketRAGHistory,
 } from "@/types/api";
 
 const MAX_APPROVED_FIELDS = 20;
@@ -61,13 +63,7 @@ function ragErrorMessage(error: unknown): string {
     return "The local response operation timed out. Retry when local services are available.";
   }
   if (error instanceof ApiError) {
-    if (error.status === 404) return "This ticket is no longer available.";
-    if (error.status === 409) return "The configured local model is not installed.";
-    if (error.status === 422) return "The request could not be processed. Review optional field selection and retry.";
-    if (error.status === 502) return "The local model response did not pass format or citation validation.";
-    if (error.status === 503) return "An embedding, FAISS, or local generation service is unavailable.";
-    if (error.status === 504) return "Local generation timed out. Retry when the service is available.";
-    if (error.status >= 500) return "The response could not be saved. Your existing ticket response was not submitted as final.";
+    return error.message;
   }
   return "Could not connect to the support backend. Check the connection and retry.";
 }
@@ -88,6 +84,9 @@ function RagResult({ response }: { response: TicketRAGGenerationResponse }) {
   return (
     <div className="space-y-5" aria-live="polite">
       <section aria-label="Retrieval assessment" className="space-y-3">
+        {abstentionMessage(response.abstention_reason) && (
+          <p className="text-sm text-warning" role="status">{abstentionMessage(response.abstention_reason)}</p>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={isInsufficient ? "warning" : "default"}>
             {retrievalLabels[response.retrieval_assessment]}
@@ -137,6 +136,17 @@ function RagResult({ response }: { response: TicketRAGGenerationResponse }) {
         </p>
       </section>
 
+      {(response.accepted_evidence?.length ?? 0) > 0 && (
+        <section aria-label="Accepted evidence" className="space-y-2">
+          <h3 className="text-sm font-semibold">Accepted evidence excerpts</h3>
+          {response.accepted_evidence?.map((excerpt) => (
+            <details className="rounded-md border p-3" key={excerpt.source_id}>
+              <summary className="cursor-pointer text-sm">{excerpt.source_id} - accepted excerpt{excerpt.truncated ? " (truncated)" : ""}</summary>
+              <p className="mt-2 whitespace-pre-wrap break-words text-sm">{excerpt.text}</p>
+            </details>
+          ))}
+        </section>
+      )}
       <RagEvidenceViewer response={response} />
     </div>
   );
@@ -155,7 +165,12 @@ export function TicketRagResponsePanel({
 }) {
   const queryClient = useQueryClient();
   const [approvedDynamicFieldNames, setApprovedDynamicFieldNames] = useState<string[]>([]);
-  const [response, setResponse] = useState<TicketRAGGenerationResponse | null>(null);
+  const history = useQuery({
+    queryKey: ticketQueryKeys.ragHistory(ticket.id),
+    queryFn: ({ signal }) => getRagHistory(ticket.id, signal),
+    retry: false,
+  });
+  const response = history.data?.response;
   const dynamicFields = useQuery({
     queryKey: fieldQueryKeys.active,
     queryFn: ({ signal }) => listDynamicFields(false, signal),
@@ -188,24 +203,36 @@ export function TicketRagResponsePanel({
 
   useEffect(() => {
     setApprovedDynamicFieldNames([]);
-    setResponse(null);
   }, [ticket.id]);
 
   const generation = useMutation<TicketRAGGenerationResponse, Error, void>({
+    mutationKey: ticketQueryKeys.mutations(ticket.id),
     mutationFn: () => generateRagResponse(ticket.id, {
       approved_dynamic_field_names: selectedFields,
     }),
     onMutate: () => onMutationPendingChange(true),
     onSuccess: async (result) => {
-      setResponse(result);
+      await queryClient.cancelQueries({ queryKey: ticketQueryKeys.ragHistory(ticket.id) });
+      const metadata = { ...result.rag_run, error_code: null };
+      queryClient.setQueryData<TicketRAGHistory>(ticketQueryKeys.ragHistory(ticket.id), {
+        latest_run: metadata, latest_draft_run: metadata, response: result,
+      });
       const updatedTicket = mergeTicketIntoCache(queryClient, ticket, {
         generated_response: result.generated_response,
       });
       onTicketUpdated(updatedTicket);
+      try {
+        onTicketUpdated(await refreshTicketInCache(queryClient, updatedTicket));
+      } catch (error) {
+        toast.error(`The draft was saved, but the latest ticket could not be refreshed: ${error instanceof Error ? error.message : "Refresh failed."}`);
+      }
       await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.lists() });
-      toast.success("RAG response draft generated");
+      toast.success(result.rag_run.status === "completed" ? "RAG response draft generated" : "Investigation draft saved; evidence was insufficient.");
     },
-    onError: notifyApiError,
+    onError: async (error) => {
+      notifyApiError(error);
+      await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.ragHistory(ticket.id) });
+    },
     onSettled: () => onMutationPendingChange(false),
   });
 
@@ -336,7 +363,31 @@ export function TicketRagResponsePanel({
           </div>
         )}
 
-        {response && <RagResult response={response} />}
+        {history.isPending && <p role="status" className="text-sm text-muted-foreground">Loading saved RAG details...</p>}
+        {history.isError && (
+          <div role="alert" className="space-y-2 text-sm text-danger">
+            <p>Saved RAG details could not be loaded: {history.error.message}</p>
+            <Button onClick={() => void history.refetch()} variant="outline" size="sm">Retry saved details</Button>
+          </div>
+        )}
+        {history.data?.latest_run?.status === "failed" && !generation.isError && (
+          <p role="alert" className="text-sm text-danger">
+            Latest RAG run failed at {formatTimestamp(history.data.latest_run.created_at)}: {ragFailureMessage(history.data.latest_run.error_code)}
+          </p>
+        )}
+        {history.data?.latest_draft_run && !response && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Earlier RAG run: {history.data.latest_draft_run.status} at {formatTimestamp(history.data.latest_draft_run.created_at)}.
+            Complete draft, evidence and citation metadata were not saved for this older run. No citations have been reconstructed.
+          </p>
+        )}
+        {history.data?.latest_run && ["pending", "retrieving", "generating"].includes(history.data.latest_run.status) && (
+          <p role="status" className="text-sm text-warning">Latest persisted RAG run is {history.data.latest_run.status}; no completed result is recorded for that attempt.</p>
+        )}
+        {response && <>
+          {response.generated_response !== ticket.generated_response && <p className="text-xs text-muted-foreground">Showing the saved RAG run's original draft. The current ticket draft differs.</p>}
+          <RagResult key={response.rag_run.id} response={response} />
+        </>}
       </div>
     </Card>
   );

@@ -7,12 +7,14 @@ export const API_BASE_URL = (
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
+  readonly code?: string;
 
-  constructor(message: string, status: number, detail: unknown) {
+  constructor(message: string, status: number, detail: unknown, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
+    this.code = code;
   }
 }
 
@@ -43,8 +45,12 @@ function errorMessage(detail: unknown, fallback: string): string {
 
 async function readError(response: Response): Promise<ApiError> {
   let detail: unknown;
+  let code: string | undefined;
   try {
     const payload: unknown = await response.json();
+    if (typeof payload === "object" && payload !== null && "error_code" in payload && typeof payload.error_code === "string") {
+      code = payload.error_code;
+    }
     detail =
       typeof payload === "object" && payload !== null && "detail" in payload
         ? payload.detail
@@ -56,6 +62,7 @@ async function readError(response: Response): Promise<ApiError> {
     errorMessage(detail, `Request failed with status ${response.status}.`),
     response.status,
     detail,
+    code,
   );
 }
 

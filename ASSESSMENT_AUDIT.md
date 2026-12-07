@@ -4,14 +4,31 @@ This document records verified implementation and known limitations. It is not a
 
 ## Submission Status
 
-- Backend regression: 357 passed, 4 skipped, 23 deprecation warnings.
-- Frontend regression: 152 passed.
+Delivery is a source-only NTT DATA email ZIP, not a hosted deployment or GitHub
+release. Phase 12 reran automated checks in a fresh source-only directory.
+The ZIP itself has not been created; its final inclusion manifest awaits approval.
+Full viewport and process-restart evidence comes from completed Phase 10 checks.
+
+- Backend regression with all real-integration opt-ins: 389 passed, zero skipped, 24 deprecation warnings.
+- Frontend regression: 172 passed, including three environment/proxy regression tests.
 - TypeScript typecheck: passed.
 - ESLint: passed.
 - Production build: passed with two upstream Zod/Rollup annotation warnings.
-- Real local MiniLM/FAISS/Ollama integration: 2 passed.
-- Clean temporary installation: passed.
-- Desktop, tablet, and mobile routes: manually checked without document-level horizontal overflow.
+- Real local MiniLM/FAISS/Ollama integration: included in the full backend run.
+- Fresh application verification installed new constrained Python/npm dependencies,
+  initialized empty SQLite, trained the synthetic solution model, downloaded pinned
+  MiniLM files, processed ten shipped articles and built 15 real 384D FAISS vectors.
+- The copied frontend environment file and real proxy worked without a shell proxy
+  override. Fresh ticket creation, ML prediction, safe default RAG abstention,
+  explicit edited-response submission, resolution and persisted RAG history passed.
+- The 46-case retrieval evaluation remains provisional; the live threshold is unset.
+- Existing Python/Node/native tools and the shared Ollama installation/model were
+  reused. This is not a clean Windows installation or a repeated Ollama model pull.
+- npm installation warned about deprecated `whatwg-encoding` and the locked ESLint
+  version. The anonymous public-model download emitted a non-fatal unauthenticated
+  Hub warning; it did not require a cloud AI account or key.
+- Ticket list: 1440 x 900, 768 x 1024 and 390 x 844 verified in both themes without document-level horizontal overflow; all columns/actions remain accessible.
+- Original RAG results and explicit human approval were verified across page reload and application restart using isolated synthetic data. The genuine local schema upgrade was separately backed up and verified without changing existing ticket contents.
 
 ## Requirement Matrix
 
@@ -24,12 +41,14 @@ This document records verified implementation and known limitations. It is not a
 | Local knowledge search | `POST /api/knowledge/search/text`; Knowledge search UI | Search API and frontend tests | Relevance threshold is not production-calibrated |
 | Retrieve embedded chunks | MiniLM provider, document embeddings, FAISS, `POST /api/knowledge/search` | Isolated real MiniLM/FAISS tests | FAISS status validates structure/compatibility, not freshness or correctness |
 | Local RAG generation | `POST /api/tickets/{id}/generate-rag-response`; RAG orchestrator/prompt/context | RAG API, prompt, orchestrator, and real Ollama tests | Model may hallucinate; citation structural validation does not prove factual entailment |
-| Draft review/edit/approval | Ticket AI workspace; final-response editor/dialog | Frontend, transaction, review-token, and live integration tests | Citation history cannot reload after a page refresh |
+| Draft review/edit/approval | Ticket AI workspace; final-response editor/dialog | Frontend, transaction, review-token, conflict/retry and live integration tests | Unsent editor text is preserved during in-page conflicts, not autosaved across reloads |
+| RAG history restoration | `GET /api/tickets/{id}/rag-response`; nullable JSON result snapshot plus source rows | Snapshot/legacy/migration tests and real reload/restart verification | Old missing metadata is not reconstructed; existing databases require explicit migration |
+| Evidence abstention | Explicit reasons and separate raw candidates/accepted evidence | Empty, unassessed, rejected, partial and runtime failure tests | Synthetic evaluations do not establish a production threshold; default remains unset |
 | Save final response | `POST /api/tickets/{id}/final-response` | Idempotency, replacement, stale-review, and live reload tests | No external customer-message delivery |
 | Dynamic fields | `DynamicField` and `TicketFieldValue`; `GET/PATCH /api/fields`; ticket field endpoints | Dynamic-field backend/frontend suites | Cross-process field-definition concurrency is not certified |
 | Local-only ML/embeddings/retrieval/LLM | Local JSON model, MiniLM, FAISS, Ollama | Local integration and health tests | Requires separately installed local model files/process |
 | Missing data and model failures | RAG fallback, ML 503/abstention, Ollama health/error handling | Backend failure tests | Real-world service degradation has not been load-tested |
-| README/setup/datasets | Root and backend/frontend READMEs; synthetic datasets and sample KB directory | Clean temporary installation | No migration framework; local Git initialized without commit or remote |
+| README/setup/datasets | Root and backend/frontend READMEs; synthetic datasets and sample KB directory | Release source/ignore review and documented local prerequisites | Snapshot migration is specific and additive, not a general migration framework |
 
 ## ML Assessment
 
@@ -49,9 +68,13 @@ These figures come from similar synthetic examples and do not establish real-wor
 
 ## RAG Assessment
 
-The RAG pipeline retrieves local FAISS chunks and supplies the ticket, saved solution, and approved dynamic fields to local Ollama. Company-specific claims require citations to included source snapshots. Insufficient evidence uses a static investigation response.
+The RAG pipeline retrieves normalized 384-dimensional MiniLM embeddings from local FAISS and distinguishes raw candidates from accepted evidence. Only sufficiently assessed evidence can enter a local Ollama prompt alongside bounded ticket context and explicitly selected, operator-allowed dynamic fields. A saved ML suggestion is unverified and is not citable evidence. Unset, rejected, partial or unusable evidence uses a static investigation response without calling Ollama; the backend reports the actual reason.
 
-Citation validation checks that cited IDs map to included source snapshots. It does not prove semantic entailment. Source snapshots persist, but exact citation identifiers are not reloadable through a RAG-history API yet.
+Citation validation checks that structured cited IDs map to included source snapshots; unknown/excluded IDs and missing required citations are rejected. The server does not attach citations to satisfy a test. It does not prove semantic entailment or guarantee hallucination prevention.
+
+The original per-run draft, assessment reasons, accepted excerpts and exact citation/source mapping persist atomically in a nullable JSON snapshot and are restored through the history API. Later failures do not hide the last saved draft. Legacy runs without snapshots expose only available metadata. Human edits/final responses remain separate and require explicit approval.
+
+The expanded uploaded-knowledge evaluation contains 46 synthetic cases, including 30 answerable and 16 no-evidence questions, over ten documents/fifteen chunks. A measured boundary is used only in isolated generation tests; it is overfit, rejects valid evidence and is not enabled in the live configuration.
 
 ## Security And Reliability
 
@@ -62,18 +85,19 @@ Citation validation checks that cited IDs map to included source snapshots. It d
 - Unexpected API failures return generic 500 responses.
 - SQLite foreign keys are enabled.
 - FAISS locking is process-local.
-- Startup uses `create_all`; incompatible existing tables require backup and migration review.
+- Startup creates fresh tables and detects a missing RAG snapshot column. The explicit additive/idempotent migration requires a verified SQLite backup and rehearsal; it does not backfill invented historical data. Other incompatible schemas still require separate migration review.
+- Runtime databases/backups, uploads, indexes, model artifacts, environments, dependencies, logs and generated uploaded-corpus reports are not publication assets. Keep custom runtime/output paths outside the repository or explicitly ignored.
+- CORS allows configured loopback browser origins; it is not an authentication boundary. Keep the unauthenticated API bound to loopback.
 - No production security, privacy, availability, or load certification is claimed.
 
 ## Remaining Items
 
 - Add authentication and authorization before multi-user deployment.
 - Add cross-process FAISS locking and multi-worker tests.
-- Persist exact citation identifiers and source mappings in an additive RAG history migration.
 - Expose and validate a complete upload-limit configuration endpoint if needed.
 - Evaluate retrieval and generation using representative real approval data.
-- Add migration tooling before changing existing database schemas.
-- Review the proposed initial Git file set before staging; add a remote only with approval.
+- Introduce versioned migration tooling before unrelated or more complex schema upgrades.
+- Review the source-only diff against published `origin/main` before authorizing staging or a release commit.
 
 ## Test Commands
 
@@ -88,4 +112,7 @@ npm run lint
 npm run build
 ```
 
-Use temporary database and storage paths for all validation. Never use production data or indexes.
+For all real-integration opt-ins, corpus/model prerequisites and temporary report
+paths, follow the [complete verification commands](README.md#test-commands).
+Real-corpus fixtures use temporary database/index copies. Do not mutate source
+tickets or publish runtime data, reports or local backup files.

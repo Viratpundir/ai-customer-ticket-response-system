@@ -7,6 +7,9 @@ from app.schemas.rag import (
     RAGContextAssessment,
     RAGRetrievalAssessment,
     TicketRAGSourceRead,
+    RAGAbstentionReason,
+    RAGRunStatus,
+    TicketRAGEvidenceExcerpt,
 )
 from app.schemas.rag_orchestrator import SourceIdentifier, TicketRAGSourceAttribution
 from app.schemas.dynamic_field import FieldName
@@ -52,5 +55,23 @@ class TicketRAGGenerationResponse(BaseModel):
     ]
     retrieval_assessment: RAGRetrievalAssessment
     evidence_assessment: RAGContextAssessment
+    abstention_reason: RAGAbstentionReason | None = None
+    accepted_evidence: list[TicketRAGEvidenceExcerpt] = Field(default_factory=list)
     source_references: list[SourceIdentifier] = Field(default_factory=list)
     source_attributions: list[TicketRAGSourceAttribution] = Field(default_factory=list)
+
+
+class TicketRAGHistoryRun(BaseModel):
+    id: int
+    status: RAGRunStatus
+    error_code: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TicketRAGHistoryRead(BaseModel):
+    latest_run: TicketRAGHistoryRun | None = None
+    latest_draft_run: TicketRAGHistoryRun | None = None
+    response: TicketRAGGenerationResponse | None = None

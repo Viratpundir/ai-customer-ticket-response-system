@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.schemas.rag import RAGRetrievalAssessment
+from app.schemas.rag import RAGAbstentionReason, RAGRetrievalAssessment
 
 
 class VectorSearchRequest(BaseModel):
@@ -50,10 +50,17 @@ class TextKnowledgeSearchResult(BaseModel):
 class TextKnowledgeSearchResponse(BaseModel):
     assessment: RAGRetrievalAssessment
     relevance_assessed: bool
+    abstention_reason: RAGAbstentionReason | None = None
     similarity_threshold: float | None
     similarity_threshold_met: bool | None
     threshold_rejected_count: int
     results: list[TextKnowledgeSearchResult]
+    raw_candidates: list[TextKnowledgeSearchResult] = Field(default_factory=list)
+    accepted_evidence: list[TextKnowledgeSearchResult] = Field(default_factory=list)
+    evidence_sufficient: bool = Field(
+        default=False,
+        description="Retrieval gate passed, not a guarantee of factual support or correctness.",
+    )
 
 
 class TextKnowledgeSearchConfiguration(BaseModel):

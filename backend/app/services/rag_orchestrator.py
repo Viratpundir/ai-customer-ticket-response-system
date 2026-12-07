@@ -465,13 +465,16 @@ async def orchestrate_ticket_rag(
         retrieval_assessment = retrieval_result.assessment
         context_package = build_rag_context(retrieval_result, settings)
         evidence_assessment = context_package.evidence_assessment
+        abstention_reason = retrieval_result.abstention_reason
+        if retrieval_result.results and not context_package.excerpts:
+            abstention_reason = "no_usable_excerpts"
 
         retrieval_is_assessed_and_eligible = (
-            retrieval_result.assessment == "results_available"
+            retrieval_result.evidence_sufficient
             and context_package.evidence_assessment == "available_for_review"
-            and retrieval_result.relevance_assessed
-            and retrieval_result.similarity_threshold_met is True
         )
+        if not retrieval_is_assessed_and_eligible and abstention_reason is None:
+            abstention_reason = "insufficient_evidence"
         prompt_package: TicketRAGPromptPackage | None = None
         if retrieval_is_assessed_and_eligible:
             prompt_package = build_rag_prompt(
@@ -545,6 +548,7 @@ async def orchestrate_ticket_rag(
                 source_references = []
                 human_investigation_recommended = True
                 insufficient_evidence = True
+                abstention_reason = "model_insufficient_evidence"
             else:
                 generated_response = validated_response
                 source_references = list(parsed_response.source_references)
@@ -579,9 +583,8 @@ async def orchestrate_ticket_rag(
         run.generation_duration_ms = generation_duration_ms
         run.total_duration_ms = round((perf_counter() - started) * 1000)
         run.completed_at = utc_now()
-        session.commit()
 
-        return TicketRAGOrchestrationRead(
+        result = TicketRAGOrchestrationRead(
             run_id=run.id,
             ticket_id=ticket_id,
             status=run.status,
@@ -594,6 +597,12 @@ async def orchestrate_ticket_rag(
             insufficient_evidence=insufficient_evidence,
             retrieval_assessment=retrieval_assessment,
             evidence_assessment=evidence_assessment,
+            abstention_reason=abstention_reason,
+            accepted_evidence=[
+                excerpt for excerpt in context_package.excerpts
+                if prompt_was_sent and prompt_package is not None
+                and excerpt.source_id in prompt_package.allowed_source_ids
+            ],
             embedding_duration_ms=embedding_duration_ms,
             retrieval_duration_ms=retrieval_duration_ms,
             generation_duration_ms=generation_duration_ms,
@@ -612,6 +621,9 @@ async def orchestrate_ticket_rag(
                 )
             ],
         )
+        run.result_snapshot = result.model_dump(mode="json")
+        session.commit()
+        return result
     except Exception as error:
         error_code = _failure_code(error)
         _record_failed_run(

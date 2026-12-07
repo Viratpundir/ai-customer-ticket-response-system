@@ -252,6 +252,10 @@ export type RAGContextAssessment =
   | "partial_evidence"
   | "unassessed"
   | "available_for_review";
+export type RAGAbstentionReason =
+  | "no_indexed_knowledge" | "no_eligible_chunks" | "no_usable_excerpts"
+  | "partial_evidence" | "threshold_not_configured" | "relevance_not_assessed"
+  | "below_similarity_threshold" | "insufficient_evidence" | "model_insufficient_evidence";
 
 export interface TicketRAGSourceSnapshot {
   id: number;
@@ -303,8 +307,24 @@ export interface TicketRAGGenerationResponse {
   generated_response: string;
   retrieval_assessment: RAGRetrievalAssessment;
   evidence_assessment: RAGContextAssessment;
+  abstention_reason?: RAGAbstentionReason | null;
+  accepted_evidence?: { source_id: string; text: string; truncated: boolean }[];
   source_references: string[];
   source_attributions: TicketRAGSourceAttribution[];
+}
+
+export interface TicketRAGHistoryRun {
+  id: number;
+  status: "pending" | "retrieving" | "generating" | "completed" | "insufficient_evidence" | "failed";
+  error_code: string | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface TicketRAGHistory {
+  latest_run: TicketRAGHistoryRun | null;
+  latest_draft_run: TicketRAGHistoryRun | null;
+  response: TicketRAGGenerationResponse | null;
 }
 
 export interface BackendHealth {
@@ -362,10 +382,14 @@ export interface TextKnowledgeSearchResult {
 export interface TextKnowledgeSearchResponse {
   assessment: RAGRetrievalAssessment;
   relevance_assessed: boolean;
+  abstention_reason?: RAGAbstentionReason | null;
   similarity_threshold: number | null;
   similarity_threshold_met: boolean | null;
   threshold_rejected_count: number;
   results: TextKnowledgeSearchResult[];
+  raw_candidates: TextKnowledgeSearchResult[];
+  accepted_evidence: TextKnowledgeSearchResult[];
+  evidence_sufficient: boolean;
 }
 
 export interface TicketListFilters {

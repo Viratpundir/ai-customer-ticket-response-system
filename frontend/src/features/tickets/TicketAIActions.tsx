@@ -21,7 +21,7 @@ import {
   predictTicketPriority,
 } from "@/services/tickets";
 import { ticketQueryKeys } from "@/features/tickets/query-keys";
-import { mergeTicketIntoCache } from "@/features/tickets/ticket-cache";
+import { mergeTicketIntoCache, refreshTicketInCache } from "@/features/tickets/ticket-cache";
 import { TicketRagResponsePanel } from "@/features/tickets/TicketRagResponsePanel";
 import type {
   CategoryPrediction,
@@ -132,11 +132,17 @@ export function TicketAIActions({
   const syncPersistedField = async (patch: Partial<Ticket>) => {
     const updatedTicket = mergeTicketIntoCache(queryClient, ticket, patch);
     onTicketUpdated(updatedTicket);
+    try {
+      onTicketUpdated(await refreshTicketInCache(queryClient, updatedTicket));
+    } catch (error) {
+      toast.error(`The operation was saved, but the latest ticket could not be refreshed: ${error instanceof Error ? error.message : "Refresh failed."}`);
+    }
     await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.lists() });
     return updatedTicket;
   };
 
   const classification = useMutation<CategoryPrediction, Error, void>({
+    mutationKey: ticketQueryKeys.mutations(ticket.id),
     mutationFn: () => classifyTicket(ticket.id),
     onSuccess: async (result) => {
       setClassificationResult(result);
@@ -147,6 +153,7 @@ export function TicketAIActions({
   });
 
   const priority = useMutation<PriorityPrediction, Error, void>({
+    mutationKey: ticketQueryKeys.mutations(ticket.id),
     mutationFn: () => predictTicketPriority(ticket.id),
     onSuccess: async (result) => {
       setPriorityResult(result);
@@ -157,6 +164,7 @@ export function TicketAIActions({
   });
 
   const solution = useMutation<SolutionSuggestion, Error, void>({
+    mutationKey: ticketQueryKeys.mutations(ticket.id),
     mutationFn: () => generateTicketSolution(ticket.id),
     onSuccess: async (result) => {
       setSolutionResult(result);
@@ -168,6 +176,7 @@ export function TicketAIActions({
   });
 
   const mlSolution = useMutation<MLSolutionPrediction, Error, void>({
+    mutationKey: ticketQueryKeys.mutations(ticket.id),
     mutationFn: () => predictMLSolution(ticket.id),
     onSuccess: async (result) => {
       queryClient.setQueryData(ticketQueryKeys.solutionPrediction(ticket.id), result);
@@ -260,7 +269,7 @@ export function TicketAIActions({
             icon={Lightbulb}
             label={solutionResult ? "Rule-based suggested solution" : "Saved suggestion"}
             note={solutionMayHaveReclassified
-              ? "Saved as a suggestion, not a verified procedure. The backend also recalculates category; reopen this ticket from the list to read its latest persisted category."
+              ? "Saved as a suggestion, not a verified procedure. The backend also recalculates category; review the current ticket before using this suggestion."
               : mlPrediction?.is_current_suggestion
                 ? "The current saved suggestion is the local ML prediction shown above; it is not a verified procedure."
                 : "The saved suggestion's origin is not established by the ticket record; it is not a verified procedure."}

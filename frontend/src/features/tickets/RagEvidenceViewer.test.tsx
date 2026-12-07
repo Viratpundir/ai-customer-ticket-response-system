@@ -64,6 +64,16 @@ function makeResponse(
 afterEach(() => cleanup());
 
 describe("RagEvidenceViewer", () => {
+  it("does not treat uncited excluded candidates as citation failures during abstention", () => {
+    const response = makeResponse({
+      source_references: [],
+      source_attributions: [{ source_id: "S1", source_record_id: 1, included_in_prompt: false }],
+      rag_run: { ...makeResponse().rag_run, status: "insufficient_evidence", retrieval_sufficient: false, sources: [makeSnapshot(1, { included_in_prompt: false })] },
+    });
+    render(<RagEvidenceViewer response={response} />);
+    expect(screen.getByText("No source citations were returned.")).toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Citation and source mapping warnings" })).not.toBeInTheDocument();
+  });
   it("groups sources by backend prompt-inclusion status", () => {
     const response = makeResponse({
       rag_run: {
@@ -143,9 +153,7 @@ describe("RagEvidenceViewer", () => {
     });
     const analysis = analyzeRagEvidence(response);
 
-    expect(analysis.warnings).toContain(
-      "1 attribution record(s) have no corresponding response citation.",
-    );
+    expect(analysis.warnings.some((warning) => warning.includes("no corresponding response citation"))).toBe(false);
     expect(analysis.warnings).toContain("1 source snapshot(s) have no attribution record.");
 
     render(<RagEvidenceViewer response={response} />);

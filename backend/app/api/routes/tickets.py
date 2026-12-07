@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -27,8 +28,9 @@ from app.schemas.ticket import (
 from app.schemas.rag_api import (
     TicketRAGGenerationRequest,
     TicketRAGGenerationResponse,
-    TicketRAGRunPublicRead,
+    TicketRAGHistoryRead,
 )
+from app.services.rag_history import latest_ticket_rag, public_rag_response
 from app.services.rag_orchestrator import (
     TicketRAGNotFoundError,
     TicketRAGOrchestrationError,
@@ -225,7 +227,7 @@ def generate_ticket_response_endpoint(
     return draft
 
 
-def _rag_orchestration_http_error(error: TicketRAGOrchestrationError) -> HTTPException:
+def _rag_orchestration_http_error(error: TicketRAGOrchestrationError) -> JSONResponse:
     error_details = {
         "embedding_failed": (status.HTTP_503_SERVICE_UNAVAILABLE, "Embedding provider is unavailable."),
         "embedding_config_mismatch": (status.HTTP_503_SERVICE_UNAVAILABLE, "Embedding configuration is incompatible with the knowledge index."),
@@ -246,7 +248,16 @@ def _rag_orchestration_http_error(error: TicketRAGOrchestrationError) -> HTTPExc
         error.error_code,
         (status.HTTP_500_INTERNAL_SERVER_ERROR, "RAG generation failed."),
     )
-    return HTTPException(status_code=status_code, detail=detail)
+    return JSONResponse(status_code=status_code, content={"detail": detail, "error_code": error.error_code})
+
+
+@router.get("/{ticket_id}/rag-response", response_model=TicketRAGHistoryRead)
+def get_ticket_rag_response(
+    ticket_id: int, session: Session = Depends(get_db),
+) -> TicketRAGHistoryRead:
+    if session.get(Ticket, ticket_id) is None:
+        raise HTTPException(status_code=404, detail="Ticket not found.")
+    return latest_ticket_rag(session, ticket_id)
 
 
 @router.post(
@@ -258,7 +269,7 @@ async def generate_ticket_rag_response_endpoint(
     request: Request,
     request_data: TicketRAGGenerationRequest | None = Body(default=None),
     session: Session = Depends(get_db),
-) -> TicketRAGGenerationResponse:
+) -> TicketRAGGenerationResponse | JSONResponse:
     try:
         result = await orchestrate_ticket_rag(
             session,
@@ -270,37 +281,14 @@ async def generate_ticket_rag_response_endpoint(
                 request_data.approved_dynamic_field_names if request_data else []
             ),
         )
-        public_run = TicketRAGRunPublicRead(
-            id=result.run_id,
-            ticket_id=result.ticket_id,
-            top_k=result.top_k,
-            retrieval_threshold=result.retrieval_threshold,
-            retrieval_sufficient=result.retrieval_sufficient,
-            human_investigation_recommended=result.human_investigation_recommended,
-            status=result.status,
-            embedding_duration_ms=result.embedding_duration_ms,
-            retrieval_duration_ms=result.retrieval_duration_ms,
-            generation_duration_ms=result.generation_duration_ms,
-            total_duration_ms=result.total_duration_ms,
-            created_at=result.created_at,
-            completed_at=result.completed_at,
-            sources=result.sources,
-        )
-        return TicketRAGGenerationResponse(
-            rag_run=public_run,
-            generated_response=result.generated_response,
-            retrieval_assessment=result.retrieval_assessment,
-            evidence_assessment=result.evidence_assessment,
-            source_references=result.source_references,
-            source_attributions=result.source_attributions,
-        )
+        return public_rag_response(result)
     except TicketRAGNotFoundError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Ticket not found.",
         ) from error
     except TicketRAGOrchestrationError as error:
-        raise _rag_orchestration_http_error(error) from error
+        return _rag_orchestration_http_error(error)
     except SQLAlchemyError as error:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCheck, Copy } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm, type Resolver } from "react-hook-form";
@@ -19,6 +19,7 @@ import { notifyApiError } from "@/hooks/use-api-error";
 import { getTicket, submitFinalResponse } from "@/services/tickets";
 import { ApiError } from "@/services/api";
 import { ticketQueryKeys } from "@/features/tickets/query-keys";
+import { refreshTicketInCache } from "@/features/tickets/ticket-cache";
 import type { FinalResponseSubmit, Ticket, TicketListResponse } from "@/types/api";
 
 const MAX_FINAL_RESPONSE_LENGTH = 10_000;
@@ -48,6 +49,9 @@ export function TicketFinalResponseEditor({
   const [reviewPending, setReviewPending] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const previousTicketId = useRef(ticket.id);
+  const submissionInFlight = useRef(false);
+  const reviewInFlight = useRef(false);
+  const pendingTicketMutations = useIsMutating({ mutationKey: ticketQueryKeys.mutations(ticket.id) });
   const form = useForm<FinalResponseFormValues>({
     resolver: zodResolver(finalResponseSchema) as Resolver<FinalResponseFormValues>,
     defaultValues: { final_response: ticket.final_response ?? "" },
@@ -65,6 +69,7 @@ export function TicketFinalResponseEditor({
   }, [reset, ticket.id, ticket.final_response, form.formState.isDirty]);
 
   const submission = useMutation<Ticket, Error, FinalResponseSubmit>({
+    mutationKey: ticketQueryKeys.mutations(ticket.id),
     mutationFn: (payload) => submitFinalResponse(ticket.id, payload),
     onSuccess: async (updatedTicket) => {
       queryClient.setQueryData(ticketQueryKeys.detail(ticket.id), updatedTicket);
@@ -88,10 +93,43 @@ export function TicketFinalResponseEditor({
       toast.success(`${updatedTicket.ticket_number} resolved`);
       await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.lists() });
     },
-    onError: notifyApiError,
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        setConfirmationOpen(false);
+        setConfirmationPreview("");
+        setConfirmationToken("");
+        setConfirmationVersion("");
+        setReviewError("The ticket changed after review. Your editor text has been preserved. Review the refreshed ticket and draft, then review your response again.");
+        try {
+          onTicketUpdated(await refreshTicketInCache(queryClient, ticket));
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ticketQueryKeys.fieldValues(ticket.id) }),
+            queryClient.invalidateQueries({ queryKey: ticketQueryKeys.ragHistory(ticket.id) }),
+          ]);
+        } catch (refreshError) {
+          setReviewError(`The response was not submitted and your edits are preserved. Could not refresh the latest ticket: ${refreshError instanceof Error ? refreshError.message : "Refresh failed."} Try review again.`);
+        }
+      } else {
+        notifyApiError(error);
+      }
+    },
+    onSettled: () => { submissionInFlight.current = false; },
   });
 
+  useEffect(() => {
+    if (confirmationOpen && (ticket.review_token !== confirmationToken || ticket.updated_at !== confirmationVersion)) {
+      setConfirmationOpen(false);
+      setConfirmationToken("");
+      setConfirmationVersion("");
+      setConfirmationPreview("");
+      setReviewError("The ticket changed after review. Your editor text has been preserved. Review the latest ticket and draft before approving.");
+    }
+  }, [ticket.review_token, ticket.updated_at, confirmationOpen, confirmationToken, confirmationVersion]);
+
   const reviewResponse = form.handleSubmit(async (values) => {
+    if (reviewInFlight.current || submissionInFlight.current || pendingTicketMutations > 0) return;
+    reviewInFlight.current = true;
+    submission.reset();
     setReviewPending(true);
     setReviewError(null);
     try {
@@ -100,7 +138,11 @@ export function TicketFinalResponseEditor({
       if (latest.review_token !== ticket.review_token || fields.some((field) => latest[field] !== ticket[field])) {
         setReviewError("The ticket changed since it was displayed. Review the latest ticket before submitting; your editor text has been preserved.");
         queryClient.setQueryData(ticketQueryKeys.detail(ticket.id), latest);
-        await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.fieldValues(ticket.id) });
+        onTicketUpdated(latest);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ticketQueryKeys.fieldValues(ticket.id) }),
+          queryClient.invalidateQueries({ queryKey: ticketQueryKeys.ragHistory(ticket.id) }),
+        ]);
         return;
       }
       if (!/^[0-9a-f]{64}$/.test(latest.review_token)) {
@@ -115,6 +157,7 @@ export function TicketFinalResponseEditor({
       setReviewError(error instanceof Error ? error.message : "Could not verify the current ticket.");
     } finally {
       setReviewPending(false);
+      reviewInFlight.current = false;
     }
   });
 
@@ -197,7 +240,7 @@ export function TicketFinalResponseEditor({
           {reviewError && <p className="text-sm text-danger" role="alert">{reviewError}</p>}
           <div className="flex justify-end border-t pt-4">
             <Button
-              disabled={submission.isPending || reviewPending || ticket.status === "closed"}
+              disabled={submission.isPending || reviewPending || pendingTicketMutations > 0 || ticket.status === "closed"}
               type="submit"
               variant={hasSavedFinalResponse ? "danger" : "default"}
             >
@@ -259,8 +302,12 @@ export function TicketFinalResponseEditor({
               Cancel
             </Button>
             <Button
-              disabled={submission.isPending || confirmationPreview.trim().length === 0 || !confirmationVersion || !confirmationToken}
-              onClick={() => submission.mutate({ final_response: confirmationPreview, expected_updated_at: confirmationVersion, expected_review_token: confirmationToken, replace_existing: hasSavedFinalResponse })}
+              disabled={submission.isPending || pendingTicketMutations > 0 || confirmationPreview.trim().length === 0 || !confirmationVersion || !confirmationToken}
+              onClick={() => {
+                if (submissionInFlight.current || !confirmationToken || !confirmationVersion || !confirmationPreview.trim()) return;
+                submissionInFlight.current = true;
+                submission.mutate({ final_response: confirmationPreview, expected_updated_at: confirmationVersion, expected_review_token: confirmationToken, replace_existing: hasSavedFinalResponse });
+              }}
               type="button"
               variant="danger"
             >

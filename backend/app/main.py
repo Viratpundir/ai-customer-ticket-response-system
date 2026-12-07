@@ -3,6 +3,7 @@ import logging
 from typing import AsyncIterator
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes.health import router as health_router
@@ -44,6 +45,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = app_settings
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=app_settings.cors_allowed_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.state.embedding_provider = LocalSentenceTransformerProvider(
         model_name=app_settings.embedding_model_name,
         model_revision=app_settings.embedding_model_revision,

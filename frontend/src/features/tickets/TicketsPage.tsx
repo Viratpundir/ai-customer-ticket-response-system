@@ -65,7 +65,7 @@ function TicketTable({
   onDelete: (ticket: Ticket) => void;
 }) {
   return (
-    <div className="overflow-x-auto">
+    <div aria-label="Ticket table" className="relative max-w-full overflow-x-auto" role="region" tabIndex={0}>
       <table className="w-full min-w-[880px] border-collapse text-left text-sm">
         <thead>
           <tr className="border-y bg-surface-muted/60 text-xs text-muted-foreground">
@@ -92,7 +92,7 @@ function TicketTable({
                   {ticket.ticket_number}
                 </Link>
               </td>
-              <td className="max-w-64 truncate px-4 py-3 font-medium">{ticket.subject}</td>
+              <td className="min-w-56 max-w-64 whitespace-normal px-4 py-3 font-medium [overflow-wrap:anywhere]">{ticket.subject}</td>
               <td className="max-w-40 truncate px-4 py-3 text-muted-foreground">
                 {ticket.customer_name}
               </td>
@@ -190,7 +190,7 @@ export function TicketsPage() {
       <Card>
         <div className="grid gap-3 border-b p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_repeat(3,minmax(140px,0.5fr))] sm:px-5">
           <form className="flex min-w-0 gap-2" onSubmit={(event) => { event.preventDefault(); setSkip(0); setFilters((current) => { const next = { ...current }; const value = searchText.trim(); if (value) next.search = value; else delete next.search; return next; }); }}>
-            <Input aria-label="Search tickets" maxLength={200} onChange={(event) => setSearchText(event.currentTarget.value)} placeholder="Search tickets" value={searchText} />
+            <Input aria-label="Search tickets" className="min-w-0" maxLength={200} onChange={(event) => setSearchText(event.currentTarget.value)} placeholder="Search tickets" value={searchText} />
             <Button aria-label="Submit ticket search" size="icon" title="Search tickets" type="submit" variant="outline"><Search aria-hidden="true" /></Button>
           </form>
           <select aria-label="Filter ticket status" className="h-10 min-w-0 rounded-md border bg-surface px-3 text-sm" onChange={(event) => { const value = event.currentTarget.value as TicketStatus | ""; setSkip(0); setFilters((current) => { const next = { ...current }; if (value) next.status = value; else delete next.status; return next; }); }} value={filters.status ?? ""}><option value="">All statuses</option><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select>

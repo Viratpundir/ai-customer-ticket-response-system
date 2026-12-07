@@ -26,6 +26,17 @@ RAGContextAssessment = Literal[
     "unassessed",
     "available_for_review",
 ]
+RAGAbstentionReason = Literal[
+    "no_indexed_knowledge",
+    "no_eligible_chunks",
+    "no_usable_excerpts",
+    "partial_evidence",
+    "threshold_not_configured",
+    "relevance_not_assessed",
+    "below_similarity_threshold",
+    "insufficient_evidence",
+    "model_insufficient_evidence",
+]
 
 
 class TicketRAGRunCreate(BaseModel):
@@ -133,6 +144,36 @@ class TicketRAGRetrievalRead(BaseModel):
     similarity_threshold_met: bool | None = None
     embedding_duration_ms: int = Field(default=0, ge=0)
     retrieval_duration_ms: int = Field(default=0, ge=0)
+
+    @property
+    def accepted_evidence(self) -> list[TicketRAGRetrievedSource]:
+        if not self.relevance_assessed or self.similarity_threshold_met is not True:
+            return []
+        return self.results
+
+    @property
+    def evidence_sufficient(self) -> bool:
+        return self.assessment == "results_available" and bool(self.accepted_evidence)
+
+    @property
+    def abstention_reason(self) -> RAGAbstentionReason | None:
+        if self.evidence_sufficient:
+            return None
+        if self.assessment in ("no_indexed_knowledge", "no_eligible_chunks"):
+            return self.assessment
+        if self.assessment == "partial":
+            return "partial_evidence"
+        if self.relevance_assessed and self.similarity_threshold_met is False:
+            return "below_similarity_threshold"
+        if not self.results and not self.raw_candidates:
+            return "no_eligible_chunks"
+        if not self.relevance_assessed:
+            return (
+                "threshold_not_configured"
+                if self.similarity_threshold is None
+                else "relevance_not_assessed"
+            )
+        return "insufficient_evidence"
 
 
 class TicketRAGContextSource(BaseModel):

@@ -9,10 +9,11 @@ import type { TextKnowledgeSearchResponse } from "@/types/api";
 vi.mock("@/services/knowledge", () => ({ getKnowledgeSearchConfiguration: vi.fn(), searchKnowledgeText: vi.fn() }));
 
 const configuration = { max_query_chars: 100, default_top_k: 3, max_top_k: 5, similarity_threshold: 0.6 };
+const evidence = [{ chunk_id: 1, document_id: 2, document_filename: "synthetic.txt", page_number: 3, chunk_index: 0, chunk_text: "Returned evidence.", rank: 1, similarity_score: 0.71234 }];
 const result: TextKnowledgeSearchResponse = {
   assessment: "results_available", relevance_assessed: true, similarity_threshold: 0.6,
   similarity_threshold_met: true, threshold_rejected_count: 0,
-  results: [{ chunk_id: 1, document_id: 2, document_filename: "synthetic.txt", page_number: 3, chunk_index: 0, chunk_text: "Returned evidence.", rank: 1, similarity_score: 0.71234 }],
+  results: evidence, raw_candidates: evidence, accepted_evidence: evidence, evidence_sufficient: true,
 };
 
 function renderSearch() {
@@ -40,26 +41,33 @@ describe("knowledge search", () => {
     expect(screen.getByText("Chunk 0 | Page 3 | Similarity 0.712")).toBeInTheDocument();
     expect(screen.getByText("Returned evidence.")).toBeInTheDocument();
     expect(screen.getByText(/Similarity is not confidence or factual correctness/)).toBeInTheDocument();
+    expect(screen.getByText(/1 retrieved candidates; 1 passed the relevance filter/)).toBeInTheDocument();
+    expect(screen.getByText(/Retrieval gate passed; factual support still requires review/)).toBeInTheDocument();
     expect(searchKnowledgeText).toHaveBeenCalledWith({ query: "VPN issue", top_k: 3 });
   });
 
   it("distinguishes unassessed relevance from an empty threshold result", async () => {
-    vi.mocked(searchKnowledgeText).mockResolvedValue({ ...result, assessment: "insufficient_evidence", relevance_assessed: true, similarity_threshold_met: false, results: [] });
+    vi.mocked(searchKnowledgeText).mockResolvedValue({ ...result, assessment: "insufficient_evidence", relevance_assessed: true, similarity_threshold_met: false, results: [], accepted_evidence: [], evidence_sufficient: false });
     const user = userEvent.setup();
     renderSearch();
     await user.type(await screen.findByLabelText("Search knowledge"), "unrelated");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Insufficient evidence")).toBeInTheDocument();
     expect(screen.getByText("No matching chunks were returned.")).toBeInTheDocument();
+    expect(screen.getByText(/1 retrieved candidates; 0 passed the relevance filter/)).toBeInTheDocument();
+    expect(screen.getByText(/Evidence is insufficient for generation/)).toBeInTheDocument();
+    expect(screen.queryByText("Returned evidence.")).not.toBeInTheDocument();
   });
 
   it("labels results unassessed when no threshold is configured", async () => {
-    vi.mocked(searchKnowledgeText).mockResolvedValue({ ...result, relevance_assessed: false, similarity_threshold: null, similarity_threshold_met: null });
+    vi.mocked(searchKnowledgeText).mockResolvedValue({ ...result, abstention_reason: "threshold_not_configured", relevance_assessed: false, similarity_threshold: null, similarity_threshold_met: null, accepted_evidence: [], evidence_sufficient: false });
     const user = userEvent.setup();
     renderSearch();
     await user.type(await screen.findByLabelText("Search knowledge"), "VPN");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/Relevance is unassessed because no similarity threshold/)).toBeInTheDocument();
+    expect(screen.getByText(/Evidence is insufficient for generation/)).toBeInTheDocument();
+    expect(screen.getByText("Returned evidence.")).toBeInTheDocument();
   });
 
   it("reports unassessed empty index results without claiming the threshold is missing", async () => {
@@ -69,6 +77,16 @@ describe("knowledge search", () => {
     await user.type(await screen.findByLabelText("Search knowledge"), "VPN");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText(/Relevance was not assessed for these results/)).toBeInTheDocument();
+  });
+
+  it("does not blame an unset threshold when the backend reports an empty index", async () => {
+    vi.mocked(searchKnowledgeText).mockResolvedValue({ ...result, abstention_reason: "no_indexed_knowledge", assessment: "no_indexed_knowledge", relevance_assessed: false, similarity_threshold: null, results: [], raw_candidates: [], accepted_evidence: [], evidence_sufficient: false });
+    const user = userEvent.setup();
+    renderSearch();
+    await user.type(await screen.findByLabelText("Search knowledge"), "VPN");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByText(/No indexed knowledge was available/)).toBeInTheDocument();
+    expect(screen.queryByText(/no similarity threshold is configured/)).not.toBeInTheDocument();
   });
 
   it("retries a failed search and can clear the results", async () => {

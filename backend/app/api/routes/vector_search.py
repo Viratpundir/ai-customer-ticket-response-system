@@ -126,10 +126,20 @@ def text_knowledge_search(
     return TextKnowledgeSearchResponse(
         assessment=result.assessment,
         relevance_assessed=result.relevance_assessed,
+        abstention_reason=result.abstention_reason,
         similarity_threshold=result.similarity_threshold,
         similarity_threshold_met=result.similarity_threshold_met,
         threshold_rejected_count=result.threshold_rejected_count,
         results=[TextKnowledgeSearchResult.model_validate(source.model_dump()) for source in result.results],
+        raw_candidates=[
+            TextKnowledgeSearchResult.model_validate(source.model_dump())
+            for source in result.raw_candidates
+        ],
+        accepted_evidence=[
+            TextKnowledgeSearchResult.model_validate(source.model_dump())
+            for source in result.accepted_evidence
+        ],
+        evidence_sufficient=result.evidence_sufficient,
     )
 
 

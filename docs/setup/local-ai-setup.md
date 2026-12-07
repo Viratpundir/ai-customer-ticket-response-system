@@ -1,5 +1,9 @@
 # Local AI Setup
 
+No cloud AI APIs or cloud credentials are required. Initial public model and
+package downloads are separate from local inference. See the
+[assessment setup](assessment-zip-setup.md) for the complete ordered workflow.
+
 ## MiniLM embeddings
 
 Configure the local model directory:
@@ -16,6 +20,18 @@ EMBEDDING_WINDOW_OVERLAP_TOKENS=32
 
 The model directory must contain local SentenceTransformer files. Set `HF_HUB_OFFLINE=1` for offline execution. Application startup and ordinary tests do not download weights.
 
+After installing the CPU torch wheel and `requirements-embeddings.txt` with
+`constraints-windows-py312.txt`, run from `backend` while online:
+
+```powershell
+$env:HF_HUB_OFFLINE="0"
+.\.venv\Scripts\hf.exe download sentence-transformers/all-MiniLM-L6-v2 --revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41 --local-dir .\models\all-MiniLM-L6-v2 --include "*.json" --include "*.txt" --include "model.safetensors"
+$env:HF_HUB_OFFLINE="1"
+```
+
+The public download revision pins the files. Keep `EMBEDDING_MODEL_REVISION=local`
+as the application's local configuration label.
+
 ## Solution model
 
 ```powershell
@@ -27,6 +43,9 @@ cd backend
 Training refuses to overwrite `models/solution_predictor/v1.json`. Use the same scikit-learn version used for training.
 
 ## Ollama
+
+Install Ollama for Windows and start its desktop application, or run
+`ollama serve` in a separate terminal if not already running.
 
 ```powershell
 ollama pull llama3.2:3b

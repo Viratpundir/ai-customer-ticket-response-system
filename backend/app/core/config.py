@@ -13,6 +13,12 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: str = "sqlite:///./data/tickets.db"
     api_prefix: str = "/api"
+    cors_allowed_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+        ]
+    )
     knowledge_storage_dir: Path = Path("./data/knowledge")
     max_upload_size_mb: int = Field(default=10, ge=1)
     document_chunk_size_tokens: int = Field(default=500, ge=1)
@@ -50,6 +56,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_chunk_settings(self) -> Self:
+        for origin in self.cors_allowed_origins:
+            if not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
+                raise ValueError("CORS origins must be local loopback HTTP addresses.")
         if self.document_chunk_overlap_tokens >= self.document_chunk_size_tokens:
             raise ValueError("Document chunk overlap must be smaller than chunk size.")
         if self.embedding_device != "cpu":

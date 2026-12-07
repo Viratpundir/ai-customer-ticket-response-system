@@ -3,6 +3,7 @@ import type {
   RAGContextPolicy,
   TicketRAGGenerationRequest,
   TicketRAGGenerationResponse,
+  TicketRAGHistory,
 } from "@/types/api";
 
 export function getRAGContextPolicy(signal?: AbortSignal): Promise<RAGContextPolicy> {
@@ -19,4 +20,6 @@ export function generateRagResponse(
   );
 }
 
-// TODO: The backend currently exposes no RAG run-history read endpoint.
+export function getRagHistory(ticketId: number, signal?: AbortSignal): Promise<TicketRAGHistory> {
+  return apiRequest<TicketRAGHistory>(`/tickets/${ticketId}/rag-response`, { signal });
+}

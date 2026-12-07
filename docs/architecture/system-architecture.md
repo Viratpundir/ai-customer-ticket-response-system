@@ -11,7 +11,7 @@ flowchart LR
     Embeddings --> FAISS[FAISS index]
     FAISS --> Retrieval[Chunk retrieval]
     Retrieval --> API
-    API --> Ollama[Local Ollama]
+    API -->|Assessed, sufficient evidence| Ollama[Local Ollama]
     Ollama --> API
 ```
 
@@ -23,17 +23,19 @@ A ticket is created with customer details, subject, description, category, prior
 
 ## RAG workflow
 
-A document is uploaded, extracted, chunked, embedded locally, and synchronized into a generation-specific FAISS index. A ticket query retrieves eligible chunks. The orchestrator constructs bounded context, requests JSON from Ollama, validates source IDs, and persists the draft and source snapshots. A reviewer edits and approves the final response.
+A document is uploaded, extracted, chunked, embedded locally, and synchronized into a generation-specific FAISS index. A ticket query retrieves eligible chunks. The orchestrator accepts only assessed evidence, constructs bounded context, requests JSON from Ollama when permitted, validates source IDs, and persists the original result and source snapshots. Unset or insufficient evidence produces a saved investigation draft without calling Ollama. A reviewer explicitly edits and approves a separate final response.
 
 ## Persistence boundaries
 
 - SQLAlchemy models persist tickets, fields, documents, chunks, embeddings, FAISS metadata, RAG runs, and solution provenance.
 - Local files persist uploaded documents, model weights, and FAISS generations.
 - No message is sent to a customer automatically.
+- The RAG history endpoint restores original drafts, accepted excerpts and exact citation/source mappings independently of human final text.
 
 ## Known architecture limitations
 
 - The FAISS process lock is local to one Python process.
 - There is no authentication or authorization layer.
-- Startup uses additive `create_all`; it does not migrate incompatible existing tables.
-- Citation history is persisted as source snapshots but exact LLM citation identifiers are not exposed through a reloadable RAG-history API.
+- Fresh tables use `create_all`; older RAG tables require the explicit additive snapshot migration after a verified backup. There is no general migration framework.
+- Legacy runs without snapshots cannot reconstruct missing original drafts or citation IDs.
+- The live retrieval threshold is unset; synthetic evaluation is not production calibration.

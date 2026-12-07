@@ -10,6 +10,7 @@ import { safeKnowledgeError } from "@/features/knowledge/knowledge-errors";
 import { knowledgeQueryKeys } from "@/features/knowledge/query-keys";
 import { getKnowledgeSearchConfiguration, searchKnowledgeText } from "@/services/knowledge";
 import type { RAGRetrievalAssessment, TextKnowledgeSearchRequest } from "@/types/api";
+import { abstentionMessage } from "@/lib/rag-messages";
 
 const assessmentLabels: Record<RAGRetrievalAssessment, string> = {
   no_indexed_knowledge: "No indexed knowledge",
@@ -58,7 +59,13 @@ export function KnowledgeSearchPage() {
       {search.isError && <div className="space-y-2 rounded-md border border-danger/30 bg-danger/5 p-4" role="alert"><p className="text-sm text-danger">Search failed: {safeKnowledgeError(search.error.message)}</p>{lastRequest && <Button onClick={() => search.mutate(lastRequest)} size="sm" variant="outline">Retry search</Button>}</div>}
       {search.data && !search.isPending && <section aria-label="Search results" className="space-y-4">
         <div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold">Search results</h2><Badge variant={search.data.assessment === "results_available" ? "default" : "warning"}>{assessmentLabels[search.data.assessment]}</Badge><span className="text-xs text-muted-foreground">{search.data.results.length} returned</span></div>
-        <p className="text-xs leading-5 text-muted-foreground">{search.data.relevance_assessed ? `Configured similarity threshold: ${search.data.similarity_threshold}.` : search.data.similarity_threshold === null ? "Relevance is unassessed because no similarity threshold is configured." : "Relevance was not assessed for these results."} Similarity is not confidence or factual correctness.</p>
+        <p className="text-xs leading-5 text-muted-foreground">{abstentionMessage(search.data.abstention_reason) ?? (search.data.relevance_assessed ? `Configured similarity threshold: ${search.data.similarity_threshold}.` : "Relevance was not assessed for these results.")} Similarity is not confidence or factual correctness.</p>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {search.data.raw_candidates.length} retrieved candidates; {search.data.accepted_evidence.length} passed the relevance filter.{" "}
+          {search.data.evidence_sufficient
+            ? "Retrieval gate passed; factual support still requires review."
+            : "Evidence is insufficient for generation. Clarification or human review is required."}
+        </p>
         {search.data.results.length === 0 ? <p className="border-y py-6 text-sm text-muted-foreground">No matching chunks were returned.</p> : <ul className="divide-y border-y">{search.data.results.map((result) => <li className="space-y-2 py-4" key={`${result.document_id}-${result.chunk_id}`}>
           <div className="flex flex-wrap items-center gap-2"><FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /><p className="min-w-0 break-words text-sm font-semibold">{result.document_filename}</p><Badge variant="neutral">Rank {result.rank}</Badge></div>
           <p className="text-xs text-muted-foreground">Chunk {result.chunk_index}{result.page_number !== null ? ` | Page ${result.page_number}` : ""} | Similarity {result.similarity_score.toFixed(3)}</p>

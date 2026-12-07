@@ -2,6 +2,12 @@
 
 The system provides a FastAPI backend for customer support tickets, including ticket CRUD and a local, dependency-free ticket intelligence baseline. AI-generated content is stored for staff review and is never sent to customers automatically.
 
+For the source-only NTT DATA email submission, use the
+[complete fresh-directory setup](../docs/setup/assessment-zip-setup.md).
+It includes pinned Windows/Python 3.12 constraints, explicit fresh SQLite
+initialization, ML training, the public embedding-model revision, evaluated
+sample ingestion and full local-integration commands. No cloud AI API is needed.
+
 ## Technology Stack
 
 - Python 3.11+
@@ -157,14 +163,14 @@ The optional embedding provider uses `sentence-transformers/all-MiniLM-L6-v2` on
 The base `requirements.txt` does not install PyTorch or embedding libraries. From the `backend` directory, install the CPU wheel and optional embedding requirements only when ready to use embeddings:
 
 ```powershell
-python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-python -m pip install -r requirements-embeddings.txt
+.\.venv\Scripts\python.exe -m pip install -c constraints-windows-py312.txt torch --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install -c constraints-windows-py312.txt -r requirements-embeddings.txt
 ```
 
 Download the public model manually while online:
 
 ```powershell
-hf download sentence-transformers/all-MiniLM-L6-v2 --local-dir .\models\all-MiniLM-L6-v2
+.\.venv\Scripts\hf.exe download sentence-transformers/all-MiniLM-L6-v2 --revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41 --local-dir .\models\all-MiniLM-L6-v2 --include "*.json" --include "*.txt" --include "model.safetensors"
 ```
 
 Set `.env` to the local path:
@@ -191,7 +197,7 @@ On Python 3.12/Windows, the PyTorch CPU wheel is about 121 MiB and the MiniLM we
 | `GET /api/knowledge/documents/{document_id}/embeddings` | List embedding versions and identify the current version per chunk; vector bytes are not returned |
 | `GET /api/knowledge/documents/{document_id}/embedding-runs` | List processing status and errors |
 
-The endpoint uses the actual local model tokenizer and model maximum input length. A long persisted chunk is split into overlapping token-ID windows that cover the complete source chunk without truncation. Window embeddings are averaged and the final vector is L2-normalized. Each vector is stored as compact little-endian float32 bytes.
+The endpoint uses the actual local model tokenizer and model maximum input length. A long persisted chunk is split into overlapping token-ID windows that cover the complete source chunk without truncation. Tokenizers without the legacy `prepare_for_model` API use native overflow windows, retaining all source tokens without decoding and re-tokenizing window fragments. Window embeddings are averaged and the final vector is L2-normalized. Each vector is stored as compact little-endian float32 bytes.
 
 The additive tables `document_embedding_versions`, `current_document_embeddings`, and `document_embedding_runs` keep historical vectors, identify exactly one current version per chunk, and record processing status. Versions are keyed by source-text hash and model/configuration fingerprint. Repeating an unchanged request reuses stored vectors; source, model artifact/revision, batch, or window configuration changes produce a new version while retaining history.
 
@@ -236,6 +242,28 @@ Search example:
 ```
 
 The vector example above is invalid because a real query must contain exactly 384 finite, L2-normalized values. The text-search endpoint instead accepts `{"query": "VPN connection issue", "top_k": 5}` and uses the already-installed local embedding model. It checks current embedding pointers and does not rebuild or synchronize the index. If the configured threshold is unset, returned relevance is explicitly unassessed. Search scores are descending inner-product/cosine scores; they are not probabilities or evidence of factual correctness. Missing or corrupt index files are reported as unavailable and require deliberate recovery.
+
+### Retrieval relevance gate
+
+`RAG_RETRIEVAL_MIN_SIMILARITY` remains optional and unset by default. When set, the inclusive threshold filters eligible candidates; `RAG_RETRIEVAL_MIN_ACCEPTED_SOURCES` controls the minimum accepted count. RAG generation fails closed: unassessed, empty, rejected, or partial evidence returns an explicit `insufficient_evidence` response recommending investigation, without calling Ollama or returning citations. Accepted sources retain their original attribution. Prompts prohibit inventing policies, prices, timelines, procedures, or citations, but neither a similarity threshold nor prompt instructions guarantee factual correctness.
+
+Text search preserves its existing `results` behavior for compatibility, including diagnostic candidates when no threshold is configured. Additive response fields make the distinction explicit:
+
+- `raw_candidates`: eligible, ranked candidates within the requested top-K, before threshold filtering. These are diagnostic data, not supporting evidence.
+- `accepted_evidence`: only candidates that passed configured relevance filtering; empty when relevance is unassessed.
+- `evidence_sufficient`: whether the retrieval gate passed, including the minimum-source policy, not proof that the sources answer every claim. Partial evidence may contain accepted candidates while this flag remains false.
+
+The five-document evaluation cases are in `evaluation/uploaded_knowledge_relevance_v1.json`. With the local API running, evaluate the current uploaded corpus without uploading, embedding, synchronizing, or generating:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_uploaded_knowledge --json-report "$env:TEMP\uploaded_knowledge_relevance_v1_report.json"
+```
+
+Generated reports describe the currently uploaded corpus and can contain uploaded filename stems and local runtime paths. Keep them outside the repository and review them before sharing. Only reviewed synthetic datasets and deliberately curated synthetic reports belong in source control.
+
+The report includes the corpus digest, per-case ranked scores, metrics at K, threshold comparisons, and limitations. The initial 22 synthetic cases comprise ten answerable queries, six unrelated queries, and six ambiguous or unsupported-policy queries. All ten answerable queries ranked the expected topic first. However, the duplicate-charge query scored only `0.4523`, while an unsupported escalation-deadline query scored `0.5875`. A diagnostic threshold of `0.5` accepted one no-evidence case and missed one answerable case; `0.6` rejected all twelve no-evidence cases but missed three answerable cases. Neither is a recommended setting.
+
+These are small, manually labeled, topic-level judgments over five synthetic documents and ten chunks, with no held-out production traffic. Unsupported-policy labels mean the requested substantive answer is unavailable, even when a related guide can support a refusal or clarification. The score overlap does not justify a reliable production threshold. Leave the setting unset until representative evaluation supports a reviewed choice; while unset, search remains usable for inspection but knowledge-backed LLM generation abstains.
 
 The FAISS wheel is roughly 16–18 MiB. The index stores 384 float32 values per vector, or 1,536 bytes per vector, plus mapping and native index overhead. On an 8 GB machine, rebuild and sync use bounded database batches and exact CPU search; no embedding model is loaded for these operations.
 
@@ -390,13 +418,81 @@ For sufficient evidence, RAG output that contains a company-specific claim or pr
 
 Citation validation is structural, not semantic: the system checks that a cited ID belongs to an included source snapshot, but does not prove that the source entails every statement in the response. Similarity scores and citation presence are not proof of factual correctness. Human review remains required.
 
+The prompt explicitly treats an existing ML-predicted solution as unverified, not citable evidence. Copying or paraphrasing a retrieved procedure still requires model-generated references: evidence labeled `[S1]` is cited as `"source_references":["S1"]`, not an inline citation or an empty array. The model must select only supplied IDs that support its claims; the server does not attach citations after generation. The optional real-Ollama orchestration regression requires a completed, cited procedure and verifies draft persistence without changing an approved final response. A model can still fail citation instructions; invalid output remains rejected after the bounded correction attempt.
+
 Optional dynamic fields are excluded from RAG by default. An operator may set `RAG_ALLOWED_DYNAMIC_FIELD_NAMES` to a JSON array of reviewed non-sensitive field names; an agent must also explicitly select each allowed field. Recognized sensitive names are filtered even when configured. Name filtering and redaction are heuristic, not a guarantee: a benign-looking field, ticket text, or document can still contain unrecognized sensitive information. Do not configure sensitive fields, review content before generation, and do not treat this as a production privacy boundary.
 
 ## Sample Knowledge Base
 
-The repository includes five synthetic Markdown documents in `../sample_knowledge/`. Upload them through the Knowledge base UI or document API, process each document, generate embeddings, and synchronize the FAISS index. They cover password recovery, VPN troubleshooting, billing, refunds, and account-support escalation and contain no real customer data.
+The repository preserves ten synthetic Markdown documents directly in `../sample_knowledge/`. The five older numbered articles remain available as legacy examples. Five separately maintained baseline articles in `../sample_knowledge/evaluated_baseline/`, combined with the five non-numbered expanded root articles, reproduce the ten-document corpus used by the v2 evaluation. Upload only that specified set for evaluation, process each document, generate embeddings, and synchronize FAISS. Do not upload all fifteen articles recursively.
+
+Five additional demonstration articles cover lost MFA devices, VPN diagnostic comparisons, payment reconciliation evidence, cancellation-state review, and escalation ownership/handoffs. These explicitly synthetic guides add diagnostic distinctions rather than real company policies, deadlines, prices, or guarantees.
 
 Use isolated storage and a temporary database while testing these documents. Do not rebuild or synchronize a production FAISS index.
+
+### Expanded retrieval and real-generation evaluation
+
+`evaluation/uploaded_knowledge_relevance_v2.json` contains 46 explicitly labeled cases: 30 answerable questions and 16 ambiguous, unsupported-policy, or unrelated questions. Labels reference uploaded filename stems and zero-based chunk indices. The evaluation targets the maintained demonstration corpus identified above, which is not interchangeable with the older numbered repository samples.
+
+Run the read-only evaluation against the local backend from the `backend` directory:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_uploaded_knowledge --dataset evaluation\uploaded_knowledge_relevance_v2.json --json-report "$env:TEMP\rag-retrieval-v2.json"
+```
+
+In the expanded local demonstration corpus (10 documents, 15 chunks, 15 real 384-dimensional embeddings/vectors), measured recall@1/3/5 was 0.551111/0.897778/0.980556; precision@1/3/5 was 0.630435/0.405797/0.273913. Answerable-query hit rate@5 was 30/30. Recall is averaged over answerable queries; precision and MRR include all 46 queries. Labels include supporting text in overlapping chunks, but topic-level labels and a small synthetic corpus limit these measurements.
+
+A measured **test-only** boundary of 0.589976 accepted none of the 16 no-evidence queries, but rejected all relevant evidence for 12/30 answerable queries and admitted one irrelevant chunk on an otherwise answerable query. It is overfit to this dataset, not a production recommendation. `RAG_RETRIEVAL_MIN_SIMILARITY` remains unset by default; live RAG continues to abstain without an assessed threshold. Cosine similarity does not establish factual support or multipart completeness.
+
+Opt-in tests copy the live SQLite database using SQLite backup, copy its FAISS index into temporary storage, and use the real local embedding model and Ollama. They never approve live tickets. Supply the matching evaluation report so the fixture can check the index generation and select its measured demonstration boundary:
+
+```powershell
+$env:RUN_LOCAL_RAG_REVIEW_TESTS="1"
+$env:LOCAL_RAG_EVALUATION_REPORT="$env:TEMP\rag-retrieval-v2.json"
+$env:LOCAL_RAG_REVIEW_REPORT="$env:TEMP\rag-review-results.json"
+.\.venv\Scripts\python.exe -m pytest tests\test_local_rag_review.py -q -s
+Remove-Item Env:RUN_LOCAL_RAG_REVIEW_TESTS, Env:LOCAL_RAG_EVALUATION_REPORT, Env:LOCAL_RAG_REVIEW_REPORT
+```
+
+The scenarios cover password reset, VPN troubleshooting, duplicate payments, unknown refund eligibility, and an unrelated query. They capture raw retrieval candidates, accepted evidence, real model output, call counts, saved drafts, and citation mappings. The password case explicitly submits an edited final response only in the isolated copy; generation alone leaves every final response unset. Separate cases verify that the same real corpus with an unset threshold never reaches Ollama. Structural citation checks and limited claim-pattern assertions still require manual factual review.
+
+## Persisted RAG Results and Existing-Database Upgrade
+
+New databases include a nullable JSON `ticket_rag_runs.result_snapshot` column.
+It atomically stores each successful or safely abstained run's original draft,
+assessments, explicit abstention reason, accepted evidence excerpts, source IDs
+and validated citation mapping alongside the existing source rows. Human edits
+remain in `tickets.final_response`; history does not reconstruct an old draft
+from the ticket's current text.
+
+For an existing database, stop its backend and back up the database first. From
+the backend directory, run the explicit additive migration against the intended
+database, then restart:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.migrate_rag_snapshots --database-url "sqlite:///./data/tickets.db"
+```
+
+The migration adds only the nullable column, is idempotent and does not backfill
+invented citations or alter ticket rows. Startup fails with an actionable message
+if an existing RAG table still requires migration. Verify on a database copy
+before upgrading genuine data.
+
+`GET /api/tickets/{ticket_id}/rag-response` returns the latest attempt's persisted
+status/error/timestamps, the latest saved draft run's metadata, and its complete
+saved response when available. A later failed attempt does not hide an earlier
+saved response. Older rows without snapshots return metadata and a null response;
+their missing draft/citation details cannot be recovered reliably.
+
+RAG and text-search responses expose `abstention_reason`; clients must not infer
+the cause from a null threshold alone. An empty index, unassessed relevance,
+below-threshold evidence, unusable excerpts and model-declared insufficiency are
+distinct outcomes. RAG failures retain the existing `detail` message and add
+`error_code`; HTTP status alone does not establish a citation failure.
+
+Clients refresh complete ticket state after AI mutations. A final-response `409`
+invalidates the preview, refreshes the ticket/draft and requires renewed review
+without discarding unsent edits. No retry automatically approves a response.
 
 ## Setup
 

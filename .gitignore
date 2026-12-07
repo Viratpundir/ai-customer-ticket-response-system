@@ -20,19 +20,26 @@ __pycache__/
 
 *.sqlite
 *.sqlite3
+*.sqlite-*
+*.sqlite3-*
 *.db
 *.db-*
 *.db-journal
+*.bak
+*.backup
 
 backend/data/
 backend/models/
 backend/logs/
+backend/evaluation/reports/uploaded_knowledge_*_report.json
 backend/.pytest_cache/
 frontend/dist/
 frontend/coverage/
 
 logs/
 *.log
+*.tmp
+*.temp
 .tmp/
 tmp/
 
@@ -45,3 +52,7 @@ Thumbs.db
 release-clean-*
 assessment-preview-*
 release-live-rag-*
+
+# Assessment submission packages and output
+*.zip
+/submission-output/

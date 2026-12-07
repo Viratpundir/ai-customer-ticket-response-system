@@ -173,6 +173,94 @@ def mock_retrieval(monkeypatch, result: TicketRAGRetrievalRead, captured=None) -
     monkeypatch.setattr("app.services.rag_orchestrator.retrieve_ticket_knowledge", retrieve)
 
 
+def test_rag_snapshot_survives_new_application_and_human_edits(client, monkeypatch):
+    ticket, document, chunk = seed_ticket(client)
+    mock_retrieval(monkeypatch, retrieval_for(document, chunk))
+    generated = client.post(f"/api/tickets/{ticket.id}/generate-rag-response").json()
+    assert generated["accepted_evidence"][0]["source_id"] == "S1"
+    latest = client.get(f"/api/tickets/{ticket.id}").json()
+    approved = client.post(f"/api/tickets/{ticket.id}/final-response", json={
+        "final_response": "An explicitly reviewed different final response.",
+        "replace_existing": True,
+        "expected_updated_at": latest["updated_at"],
+        "expected_review_token": latest["review_token"],
+    })
+    assert approved.status_code == 200
+    with TestClient(create_app(client.app.state.settings)) as restarted:
+        history = restarted.get(f"/api/tickets/{ticket.id}/rag-response")
+        assert history.status_code == 200
+        assert history.json()["response"] == generated
+        assert restarted.get(f"/api/tickets/{ticket.id}").json()["final_response"] == approved.json()["final_response"]
+    assert generated["generated_response"] != approved.json()["final_response"]
+
+
+def test_history_preserves_last_saved_result_when_latest_attempt_fails(client, monkeypatch):
+    ticket, document, chunk = seed_ticket(client)
+    mock_retrieval(monkeypatch, retrieval_for(document, chunk))
+    saved = client.post(f"/api/tickets/{ticket.id}/generate-rag-response").json()
+    client.app.state.ollama_client = FakeOllamaClient(error=OllamaUnavailableError())
+    failure = client.post(f"/api/tickets/{ticket.id}/generate-rag-response")
+    assert failure.status_code == 503
+    assert failure.json()["error_code"] == "ollama_unavailable"
+    history = client.get(f"/api/tickets/{ticket.id}/rag-response").json()
+    assert history["latest_run"]["status"] == "failed"
+    assert history["latest_run"]["error_code"] == "ollama_unavailable"
+    assert history["response"] == saved
+
+
+def test_history_legacy_records_do_not_invent_drafts_or_citations(client, monkeypatch):
+    ticket, document, chunk = seed_ticket(client)
+    mock_retrieval(monkeypatch, retrieval_for(document, chunk))
+    saved = client.post(f"/api/tickets/{ticket.id}/generate-rag-response").json()
+    with client.app.state.session_factory() as session:
+        session.get(TicketRAGRun, saved["rag_run"]["id"]).result_snapshot = None
+        session.commit()
+    history = client.get(f"/api/tickets/{ticket.id}/rag-response").json()
+    assert history["latest_draft_run"]["id"] == saved["rag_run"]["id"]
+    assert history["response"] is None
+    assert client.get("/api/tickets/999999/rag-response").status_code == 404
+
+
+@pytest.mark.parametrize("reason", [
+    "no_indexed_knowledge", "no_eligible_chunks", "threshold_not_configured",
+    "relevance_not_assessed", "below_similarity_threshold", "model_insufficient_evidence",
+])
+def test_abstention_reports_actual_cause_and_restores_it(client, monkeypatch, reason):
+    ticket, document, chunk = seed_ticket(client)
+    retrieval = retrieval_for(document, chunk)
+    if reason in ("no_indexed_knowledge", "no_eligible_chunks"):
+        retrieval.assessment = reason
+        retrieval.results = []
+        retrieval.similarity_threshold = None
+        retrieval.relevance_assessed = False
+        retrieval.similarity_threshold_met = None
+    elif reason in ("threshold_not_configured", "relevance_not_assessed"):
+        retrieval.relevance_assessed = False
+        retrieval.similarity_threshold_met = None
+        retrieval.similarity_threshold = None if reason == "threshold_not_configured" else 0.5
+    elif reason == "below_similarity_threshold":
+        retrieval.raw_candidates = retrieval.results
+        retrieval.results = []
+        retrieval.assessment = "insufficient_evidence"
+        retrieval.similarity_threshold_met = False
+    else:
+        client.app.state.ollama_client = FakeOllamaClient(response=json.dumps({
+            "customer_response": "This needs further investigation.",
+            "source_references": [],
+            "human_investigation_recommended": True,
+            "insufficient_evidence": True,
+        }))
+    mock_retrieval(monkeypatch, retrieval)
+    response = client.post(f"/api/tickets/{ticket.id}/generate-rag-response")
+    assert response.status_code == 200, response.text
+    assert response.json()["abstention_reason"] == reason
+    assert response.json()["rag_run"]["status"] == "insufficient_evidence"
+    if reason != "model_insufficient_evidence":
+        assert not client.app.state.ollama_client.prompts
+        assert response.json()["accepted_evidence"] == []
+    assert client.get(f"/api/tickets/{ticket.id}/rag-response").json()["response"] == response.json()
+
+
 def test_generate_rag_response_serializes_public_run_and_preserves_approval_fields(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

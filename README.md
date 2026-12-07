@@ -2,6 +2,13 @@
 
 A local support-workspace assessment implementation for ticket management, trained one-line solution prediction, local knowledge retrieval, and human-reviewed response drafts. It does not send customer responses automatically and is not production-secure.
 
+**NTT DATA email-ZIP submission:** start with the
+[complete Windows fresh-directory setup](docs/setup/assessment-zip-setup.md).
+Deployment and Git history are not required. The source-only submission excludes
+databases, local environment files, model weights, FAISS indexes and dependencies.
+All AI inference is local: **no cloud AI API or API key is required**.
+Initial public package/model downloads need internet or a prepared offline bundle.
+
 ## Problem Statement
 
 Support staff need a consistent place to record customer issues, find relevant local guidance, prepare a response draft, and retain an explicit human-approved resolution. This assessment system demonstrates that workflow using synthetic data and local AI components.
@@ -14,6 +21,7 @@ Support staff need a consistent place to record customer issues, find relevant l
 - Local document upload, extraction, chunking, embeddings, FAISS indexing, and semantic search.
 - Ollama-backed grounded response drafts with source-evidence review.
 - Explicit human editing and approval before a final response is saved.
+- Persisted original RAG drafts, assessment reasons, accepted excerpts and citation mappings restored after reload.
 
 ## Technology Stack
 
@@ -33,12 +41,12 @@ flowchart LR
     EMB --> FAISS[Local FAISS index]
     FAISS --> KB[Document chunks]
     KB --> API
-    API --> OLLAMA[Local Ollama]
+    API -->|Assessed, sufficient evidence| OLLAMA[Local Ollama]
     OLLAMA --> API
     API --> UI
 ```
 
-The backend stores tickets, dynamic field definitions and values, document metadata/chunks, embedding runs, FAISS generation metadata, RAG source snapshots, solution provenance, and approved final responses. The frontend provides ticket operations, knowledge management/search, dynamic-field administration, and local service status.
+The backend stores tickets, dynamic field definitions and values, document metadata/chunks, embedding runs, FAISS generation metadata, RAG result/source snapshots, solution provenance, and approved final responses. The frontend provides ticket operations, knowledge management/search, dynamic-field administration, and local service status. MiniLM produces normalized 384-dimensional float32 vectors; FAISS inner-product search therefore measures cosine similarity, not factual correctness.
 
 ## Screenshots
 
@@ -77,6 +85,7 @@ Additional documentation:
 - [RAG pipeline](docs/architecture/rag-pipeline.md)
 - [API documentation](docs/api/api-documentation.md)
 - [Windows setup](docs/setup/windows-setup.md)
+- [Assessment ZIP: complete setup and initialization](docs/setup/assessment-zip-setup.md)
 - [Local AI setup](docs/setup/local-ai-setup.md)
 - [Troubleshooting](docs/setup/troubleshooting.md)
 - [Assessment requirements mapping](docs/assessment/requirements-mapping.md)
@@ -87,10 +96,11 @@ Additional documentation:
 
 - Windows PowerShell
 - Tested Python: 3.12
-- Node.js and npm
+- Node.js 24 LTS and npm (verified host: 24.16.0 / 11.13.0)
 - Local Ollama
 - Local CPU MiniLM model files
-- Sufficient disk and memory for Python, PyTorch, embeddings, and Ollama
+- Windows x64; recommend 16 GB RAM and 10 GB free disk for local dependencies/models (planning estimates)
+- Native `curl.exe` for the optional multipart PowerShell example
 
 Python 3.11 may work, but 3.12 is the tested and recommended version. Ollama and MiniLM inference remain local; the application does not use a cloud AI provider.
 
@@ -102,9 +112,10 @@ Run from the repository root:
 cd backend
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-.\.venv\Scripts\python.exe -m pip install -r requirements-embeddings.txt
+.\.venv\Scripts\python.exe -m pip install -c constraints-windows-py312.txt -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -c constraints-windows-py312.txt torch --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install -c constraints-windows-py312.txt -r requirements-embeddings.txt
+.\.venv\Scripts\python.exe -m pip check
 Copy-Item .env.example .env
 ```
 
@@ -112,7 +123,25 @@ Do not copy or use an existing production `.env`, database, knowledge directory,
 
 ### Database setup
 
-By default, when started from `backend/`, the app creates `backend/data/tickets.db` and its tables with SQLAlchemy `create_all`. This creates missing tables but does not migrate incompatible existing tables. For a clean assessment run, set `DATABASE_URL`, `KNOWLEDGE_STORAGE_DIR`, and `FAISS_INDEX_DIR` to fresh temporary locations before starting the backend. Back up existing data and plan migrations before upgrading an existing deployment.
+By default, when started from `backend/`, the app creates `backend/data/tickets.db` and its tables with SQLAlchemy `create_all`. For a clean assessment run, set `DATABASE_URL`, `KNOWLEDGE_STORAGE_DIR`, and `FAISS_INDEX_DIR` to fresh temporary locations before starting the backend.
+
+In a new extraction, initialize explicitly from `backend` if desired:
+
+```powershell
+if (Test-Path .\data\tickets.db) { throw "Use a fresh extraction; do not overwrite existing data." }
+.\.venv\Scripts\python.exe -c "from app.core.config import get_settings; from app.db.session import create_database_engine; from app.db.init_db import initialize_database; engine=create_database_engine(get_settings().database_url); initialize_database(engine); engine.dispose(); print('Fresh database initialized.')"
+```
+
+No database server or prebuilt database is needed. A fresh database already has
+the current schema and does not need the legacy migration below.
+
+Existing databases created before RAG result snapshots need an explicit additive upgrade. Stop database writers, create and verify a consistent SQLite backup outside the repository, and rehearse the migration on a copy first. From the backend directory, supply the URL of the actual database:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.migrate_rag_snapshots --database-url "sqlite:///./data/tickets.db"
+```
+
+This idempotently adds one nullable JSON column without updating existing ticket contents or inventing historical citations. Startup reports an actionable error if that upgrade is missing. `create_all` is not a general migration framework. See [the migration contract](backend/README.md#persisted-rag-results-and-existing-database-upgrade) before upgrading an existing database; do not delete or recreate it to bypass the check.
 
 ### Train the solution model
 
@@ -137,9 +166,22 @@ EMBEDDING_DEVICE=cpu
 EMBEDDING_EXPECTED_DIMENSION=384
 ```
 
-Download or copy the model into `backend/models/all-MiniLM-L6-v2/` using the same local-files-only workflow described in [backend/README.md](backend/README.md). Set `HF_HUB_OFFLINE=1` for offline runs. The application does not download model weights during ordinary startup.
+Download the public evaluated revision from `backend` while online:
+
+```powershell
+$env:HF_HUB_OFFLINE="0"
+.\.venv\Scripts\hf.exe download sentence-transformers/all-MiniLM-L6-v2 --revision 1110a243fdf4706b3f48f1d95db1a4f5529b4d41 --local-dir .\models\all-MiniLM-L6-v2 --include "*.json" --include "*.txt" --include "model.safetensors"
+$env:HF_HUB_OFFLINE="1"
+```
+
+The application does not download model weights during ordinary startup.
+Keep `EMBEDDING_MODEL_REVISION=local` as the application configuration label;
+the download command pins the public artifact revision.
 
 ### Prepare Ollama
+
+Install Ollama for Windows and start its desktop application, or run
+`ollama serve` in a separate terminal if it is not already running. Then:
 
 ```powershell
 ollama pull llama3.2:3b
@@ -163,14 +205,18 @@ Interactive API documentation: `http://127.0.0.1:8000/docs`.
 
 ## Frontend Setup
 
+Use a new PowerShell terminal opened at the extracted project root:
+
 ```powershell
-cd ..\frontend
+cd frontend
 npm ci
 Copy-Item .env.example .env
-npm run dev
+npm run dev -- --port 5173 --strictPort
 ```
 
-Default frontend URL: `http://127.0.0.1:5173`. The Vite proxy target is configured by `DEV_API_PROXY_TARGET` when `VITE_API_BASE_URL=/api`.
+Default frontend URL: `http://127.0.0.1:5173`. Vite loads `DEV_API_PROXY_TARGET`
+from the copied environment file when `VITE_API_BASE_URL=/api`; an explicit
+process-environment value takes precedence.
 
 ## Sample Knowledge Base
 
@@ -181,14 +227,24 @@ Synthetic Markdown documents are included in [sample_knowledge](sample_knowledge
 - Billing and payment troubleshooting
 - Refund policy
 - Account support escalation
+- Lost MFA devices and safe account recovery
+- VPN diagnostic comparisons
+- Payment reconciliation evidence
+- Cancellation-state review
+- Escalation ownership and handoff
 
-These documents use fictional guidance and no real customer data.
+These documents use fictional guidance and no real customer data. The five
+older numbered articles are preserved unchanged. The five separately maintained
+[evaluated baseline articles](sample_knowledge/evaluated_baseline) plus the five
+non-numbered expanded root articles form the ten-document, fifteen-chunk corpus
+used by the 46-case evaluation. Do not mix in the numbered legacy articles for
+that evaluation: filenames, chunk labels and policy assumptions differ.
 
 Demonstration workflow:
 
 1. Start the backend and frontend against isolated storage.
 2. Open Knowledge base.
-3. Upload each sample `.md` file.
+3. Upload the ten evaluated articles specified above, not all fifteen recursively.
 4. Process each document.
 5. Generate embeddings for each document.
 6. Synchronize the FAISS index.
@@ -196,17 +252,49 @@ Demonstration workflow:
 
 Do not synchronize, rebuild, or delete indexes in a production dataset.
 
+After processing and embedding all ten articles, explicitly initialize FAISS:
+
+```powershell
+Invoke-RestMethod -Method Post http://127.0.0.1:8000/api/knowledge/index/sync
+Invoke-RestMethod http://127.0.0.1:8000/api/knowledge/index/status
+```
+
+The [complete PowerShell ingestion loop](docs/setup/assessment-zip-setup.md#8-upload-process-embed-and-synchronize-the-evaluated-corpus)
+uploads, processes and embeds each document through supported APIs with failure
+checks. Expected defaults: 10 documents, 15 chunks/embeddings/vectors, dimension 384.
+No database, model or index is assumed to be inside the submission.
+
 ## Assessment Workflow
 
 1. Create a synthetic ticket.
 2. Optionally run the separately labeled local ML prediction.
 3. Search and retrieve local document chunks.
-4. Generate a grounded Ollama draft.
+4. Request a RAG draft. With the default unset threshold, expect a saved investigation draft without calling Ollama, not a knowledge-backed answer.
 5. Review citations and evidence.
 6. Edit the draft as a human reviewer.
 7. Explicitly confirm and save the final response.
 
 The rule-based ticket actions remain distinct from the trained solution predictor. ML similarity and FAISS similarity are not probabilities or factual-correctness guarantees.
+
+### Evidence, citations and restored history
+
+The API distinguishes diagnostic candidates from accepted evidence and reports
+the actual abstention reason. Rejected or unassessed candidates do not enter the
+LLM prompt as supporting evidence. The live threshold is intentionally unset:
+the 46-case synthetic evaluation is not production calibration.
+
+When generation is permitted, Ollama must return structured source identifiers
+referencing only included evidence. Unknown, excluded or missing required
+citations are rejected; the server does not attach citations after generation.
+These checks do not prove semantic entailment or guarantee hallucination
+prevention.
+
+`GET /api/tickets/{id}/rag-response` restores the original saved draft, status,
+timestamps, accepted excerpts and exact source/citation mapping separately from
+later human edits. Legacy runs without snapshots expose metadata only. Approval
+still requires explicit confirmation; stale conflicts preserve unsent editor
+text, refresh current server state and require renewed review. Unsent editor
+text itself is not autosaved across reloads.
 
 ## Assessment Compliance
 
@@ -229,30 +317,85 @@ npm run build
 
 Real-model integration tests are opt-in and require local MiniLM/Ollama files. They must not run against production data.
 
-## Verified Release Results
+For the complete local integration run, first prepare the ten-document synthetic
+demonstration corpus under the backend's default data/index paths, install the
+local model files and start the loopback backend. The evaluator is read-only;
+the real-corpus review fixtures copy the SQLite database/index into temporary
+storage and never approve source tickets. Run from `backend`:
 
-- Backend: 357 passed, 4 skipped
-- Frontend: 152 passed
+```powershell
+.\.venv\Scripts\python.exe -m scripts.evaluate_uploaded_knowledge --dataset evaluation\uploaded_knowledge_relevance_v2.json --json-report "$env:TEMP\rag-retrieval-v2.json"
+$env:RUN_LOCAL_OLLAMA_RAG_TEST="1"
+$env:RUN_LOCAL_RAG_REVIEW_TESTS="1"
+$env:RUN_LOCAL_E2E_RAG_TEST="1"
+$env:OLLAMA_LIVE_SMOKE="1"
+$env:LOCAL_RAG_EVALUATION_REPORT="$env:TEMP\rag-retrieval-v2.json"
+$env:LOCAL_RAG_REVIEW_REPORT="$env:TEMP\rag-review-results.json"
+.\.venv\Scripts\python.exe -m pytest -q -ra --tb=short
+Remove-Item Env:RUN_LOCAL_OLLAMA_RAG_TEST, Env:RUN_LOCAL_RAG_REVIEW_TESTS, Env:RUN_LOCAL_E2E_RAG_TEST, Env:OLLAMA_LIVE_SMOKE, Env:LOCAL_RAG_EVALUATION_REPORT, Env:LOCAL_RAG_REVIEW_REPORT
+```
+
+The fixture's measured boundary is test-only and does not change the live
+threshold. Keep generated reports local: they can include runtime paths and
+uploaded filename stems. Missing real-integration prerequisites must be
+reported, not replaced with mocks or described as a successful real run.
+
+## Verified Assessment Results
+
+- Backend: 389 passed, zero skipped, with all real-integration opt-ins enabled
+- Frontend: 172 passed
 - TypeScript typecheck: passed
 - ESLint: passed
 - Production build: passed
-- Real local MiniLM/FAISS/Ollama integration: 2 passed
-- Desktop, tablet, and mobile layout routes: manually checked
-- Clean temporary installation: passed
+- Real local MiniLM/FAISS/Ollama integration: included in the backend run
+- Ticket list at 1440 x 900, 768 x 1024 and 390 x 844: verified in both themes
+- Original RAG draft/source restoration: verified after reload and application restart
+
+Phase 12 repeated these checks in a fresh source-only directory with new Python
+and npm dependencies, SQLite database, trained solution artifact, downloaded
+MiniLM files, ten ingested articles and a 15-vector FAISS index. The copied
+frontend environment template, real HTTP proxy, ticket creation, ML prediction,
+safe RAG abstention, explicit edited-response submission and persistence passed.
+The 46-case retrieval evaluation remains provisional, not a production threshold.
+
+The host's existing Python, Node, native runtimes and shared Ollama installation
+and model were reused; a fresh OS/Ollama installation or model pull was not
+repeated. The backend reports 24 existing HTTP 422/413 deprecation warnings;
+the build reports two upstream Zod/Rollup annotation warnings. npm installation
+also warns about deprecated `whatwg-encoding` and the locked ESLint version.
+An anonymous public-model download warns about unauthenticated Hub access;
+no token is required. None of these checks certifies production readiness.
+
+The viewport and reload/restart entries above refer to completed Phase 10
+acceptance checks, not a repeated full browser audit in Phase 12.
 
 ## Configuration
 
 Copy [backend/.env.example](backend/.env.example) and [frontend/.env.example](frontend/.env.example). The environment template documents database/storage paths, embedding, solution-model, FAISS, RAG, and Ollama settings. A RAG similarity threshold is intentionally unset until measured on representative real-world data.
 
+## Troubleshooting
+
+- Verify both `http://127.0.0.1:8000/api/health` and
+  `http://127.0.0.1:5173/api/health` return JSON, not the frontend HTML page.
+- If native imports fail, check Python x64, the constrained dependencies and
+  the Microsoft Visual C++ x64 Redistributable.
+- Missing weights, unprocessed documents and an unsynchronized index are
+  truthful unavailable states; complete the initialization steps rather than
+  replacing calls with mocks.
+- An unset-threshold investigation draft is expected, not a connection failure.
+  Do not enable an arbitrary threshold to force generation.
+- Use [detailed troubleshooting](docs/setup/troubleshooting.md) for ports,
+  CORS/proxy, Ollama, model and migration errors.
+
 ## Known Limitations
 
 - Authentication and authorization are absent.
 - FAISS locking is process-local, not cross-process.
-- RAG citation IDs are available in generated responses but are not reloadable through a history API.
+- Legacy runs without complete snapshots cannot restore missing draft/citation details.
 - Privacy filtering is heuristic, not a production privacy boundary.
 - The solution model is trained on 84 synthetic examples.
 - The test RAG threshold is not production-certified.
-- Existing databases require backup and migration review; startup uses `create_all` and does not perform destructive migrations.
-- No real-customer data was used.
+- Existing databases require backup and the explicit snapshot migration; unrelated schema upgrades still need separate migration review.
+- Committed training/evaluation fixtures and sample knowledge are synthetic. Local databases, uploads, backups, model artifacts and generated operational reports must not be published.
 
 See [ASSESSMENT_AUDIT.md](ASSESSMENT_AUDIT.md) for the release matrix and [backend/README.md](backend/README.md) for API-level documentation.

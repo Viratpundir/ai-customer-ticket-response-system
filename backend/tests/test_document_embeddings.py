@@ -294,19 +294,32 @@ def test_local_provider_supports_transformers_without_prepare_for_model(
             return [[3.0, 4.0]]
 
     class ModernTokenizer:
+        model_input_names = ["input_ids", "attention_mask"]
+
         def num_special_tokens_to_add(self, *, pair: bool) -> int:
             return 2
 
-        def __call__(self, text: str, **kwargs: object) -> dict[str, list[int]]:
+        def __call__(self, text: str, **kwargs: object) -> dict[str, list[list[int]]]:
             assert isinstance(text, str)
-            return {"input_ids": [11, 12, 13], "attention_mask": [1, 1, 1]}
+            assert kwargs["return_overflowing_tokens"] is True
+            assert kwargs["max_length"] == 16
+            assert kwargs["stride"] == 0
+            return {
+                "input_ids": [[101, *range(14), 102], [101, 14, 15, 102]],
+                "attention_mask": [[1] * 16, [1] * 4],
+                "overflow_to_sample_mapping": [[0], [0]],
+            }
 
         def decode(self, token_ids: list[int], **kwargs: object) -> str:
-            return "a bounded token window"
+            raise AssertionError("Token windows must not be decoded and re-tokenized.")
 
         def pad(
             self, features: list[dict[str, list[int]]], **kwargs: object
         ) -> list[dict[str, list[int]]]:
+            for feature in features:
+                assert set(feature) == {"input_ids", "attention_mask"}
+                assert len(feature["input_ids"]) <= 16
+                observed_tokens.extend(feature["input_ids"][1:-1])
             return features
 
     class FakeModel:
@@ -315,6 +328,7 @@ def test_local_provider_supports_transformers_without_prepare_for_model(
         def __call__(self, features: object) -> dict[str, FakeTensor]:
             return {"sentence_embedding": FakeTensor()}
 
+    observed_tokens: list[int] = []
     provider = LocalSentenceTransformerProvider(
         model_name="local/test",
         model_revision="test",
@@ -333,6 +347,7 @@ def test_local_provider_supports_transformers_without_prepare_for_model(
     )
 
     assert vectors == [[0.6, 0.8]]
+    assert observed_tokens == list(range(16))
 
 
 def test_embedding_endpoints_return_404_for_missing_document(client: TestClient) -> None:
