@@ -1,6 +1,6 @@
 # Final assessment verification
 
-## Current source acceptance
+## Source regression before publication
 
 Phase 19 verifies the combined Phase 14-19 implementation, not the historical
 Phase 12 archive. The final delivery report separately identifies the pushed
@@ -16,6 +16,30 @@ commit, ZIP path, counts, CRC/hash checks and extracted-copy test results.
 | ML dataset/provenance/serialization | Passed, including exact legacy-v1 reproduction and refusal to overwrite |
 | Real local RAG opt-ins | Enabled and passed, distinct from mocked unit tests |
 | Genuine screenshots | Seven current UI captures, using isolated synthetic ticket displays |
+
+## Independent extracted-copy acceptance: not fully complete
+
+The subsequent fresh ZIP runtime reproduced both model artifacts exactly,
+ingested all ten guides and created 15 real 384-dimensional embeddings/vectors.
+Frontend regression remained **190 passed**, with type checking, lint and build
+passing. The final extracted backend run was **488 passed, 1 failed, zero
+errors/skips**. The earlier 489-pass source run above is not a guarantee that
+stochastic real inference always succeeds.
+
+`test_real_isolated_demo[supported_multipart]` failed with HTTP 502 and
+`missing_required_citations`: real Ollama omitted required source references.
+The application rejected the invalid output rather than attaching citations,
+accepting unsupported text or approving a response. Password, VPN, payment,
+refund, unrelated and supported-plus-unsupported multipart cases passed.
+This live both-supported multipart reliability issue remains an assessment
+acceptance blocker; it has not been hidden, skipped or tuned away.
+
+The initial extracted run also had 13 fixture errors because a historical
+retrieval report referred to the old FAISS generation. Regenerating the report
+read-only against the fresh index resolved those errors without changing the
+generation-identity assertion, retrieval thresholds or application source.
+The final external delivery report records both failed runs and the exact ZIP
+integrity and byte-identical executable-source verification.
 
 The backend suite covers CRUD, fresh initialization, explicit older-schema
 migrations, dynamic fields, ML/rule provenance, stale-review guards, evidence
