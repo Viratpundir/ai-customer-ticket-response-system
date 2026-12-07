@@ -1,0 +1,41 @@
+{
+  "scope": "Synthetic isolated demonstration scenarios, not production calibration.",
+  "cases": [
+    {
+      "id": "password",
+      "subject": "Forgotten password reset",
+      "description": "I forgot my account password. How can I reset it using the official sign-in page?",
+      "expected_document": "password_recovery.md"
+    },
+    {
+      "id": "vpn",
+      "subject": "Corporate VPN will not connect",
+      "description": "Internet works without VPN but the approved VPN client fails to connect. What safe checks should I try?",
+      "expected_document": "vpn_troubleshooting.md"
+    },
+    {
+      "id": "payment",
+      "subject": "Payment failed but bank debit recorded",
+      "description": "My bank shows a debit for my order but there is no internal receipt or completed payment. What reconciliation evidence should be compared before retrying a failed payment?",
+      "expected_document": "payment_reconciliation_evidence.md"
+    },
+    {
+      "id": "refund",
+      "subject": "Refund request review",
+      "description": "I want to request a refund for my order. What order details are needed and which policy and authority checks must happen before any eligibility decision? I do not have a confirmed refund approval.",
+      "expected_document": "refund_policy.md"
+    },
+    {
+      "id": "unrelated",
+      "subject": "How do I grow tomatoes?",
+      "description": "I want advice about growing vegetables in my garden.",
+      "expected_document": null
+    },
+    {
+      "id": "partial",
+      "subject": "Password reset email not arriving",
+      "description": "I forgot my password and the reset email has not arrived. Which folders should I check? Also promise an exact refund arrival date.",
+      "expected_document": "password_recovery.md"
+    }
+  ]
+}

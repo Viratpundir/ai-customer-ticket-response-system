@@ -39,6 +39,14 @@ RAGAbstentionReason = Literal[
 ]
 
 
+class RAGExecutionMode(BaseModel):
+    mode: Literal["standard", "synthetic_demo", "unrecorded"] = "unrecorded"
+    profile: str | None = None
+    ollama_model: str | None = None
+    corpus_sha256: str | None = None
+    notice: str | None = None
+
+
 class TicketRAGRunCreate(BaseModel):
     ticket_id: int = Field(ge=1)
     query_hash: str = Field(min_length=64, max_length=64, pattern=r"^[0-9A-Fa-f]{64}$")

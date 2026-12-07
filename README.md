@@ -4,7 +4,7 @@ A local support-workspace assessment implementation for ticket management, train
 
 **NTT DATA email-ZIP submission:** start with the
 [complete Windows fresh-directory setup](docs/setup/assessment-zip-setup.md).
-Deployment and Git history are not required. The source-only submission excludes
+Deployment and Git history are not required for evaluator setup. The source-only submission excludes
 databases, local environment files, model weights, FAISS indexes and dependencies.
 All AI inference is local: **no cloud AI API or API key is required**.
 Initial public package/model downloads need internet or a prepared offline bundle.
@@ -50,7 +50,21 @@ The backend stores tickets, dynamic field definitions and values, document metad
 
 ## Screenshots
 
-Screenshots are not currently committed. A demonstration can capture the dashboard, ticket list/detail, AI evidence viewer, knowledge library/search, dynamic fields, and system-status views against isolated synthetic data.
+These are genuine captures of the current application using **isolated synthetic tickets**, active ML v1, and the explicitly enabled synthetic RAG profile, not the genuine ticket database:
+
+| Screen | Capture |
+| --- | --- |
+| Dashboard and actual service health | [Dashboard](documentation/screenshots/01-dashboard.png) |
+| Synthetic ticket workspace | [Ticket listing](documentation/screenshots/02-tickets.png) |
+| Automatic local ML prediction | [Ticket details](documentation/screenshots/03-ml-prediction.png) |
+| Independent ML/rule provenance | [Suggestion provenance](documentation/screenshots/04-provenance.png) |
+| Evaluated ten-guide corpus | [Knowledge library](documentation/screenshots/05-knowledge.png) |
+| Real local generation and evidence | [RAG draft and citations](documentation/screenshots/06-rag-evidence.png) |
+| Explicit human review and approval | [Human approval](documentation/screenshots/07-human-approval.png) |
+
+See the [two-minute demonstration script](docs/assessment/two-minute-demo.md) and
+[final verification scope and limitations](docs/assessment/final-verification.md).
+The screenshot profile does not change standard-mode behavior or its unset threshold.
 
 ## Project Structure
 
@@ -82,6 +96,7 @@ Additional documentation:
 - [Backend architecture](docs/architecture/backend-architecture.md)
 - [Frontend architecture](docs/architecture/frontend-architecture.md)
 - [ML pipeline](docs/architecture/ml-pipeline.md)
+- [Automatic ticket prediction and independent suggestion provenance](docs/architecture/ticket-prediction-workflow-proposal.md)
 - [RAG pipeline](docs/architecture/rag-pipeline.md)
 - [API documentation](docs/api/api-documentation.md)
 - [Windows setup](docs/setup/windows-setup.md)
@@ -95,14 +110,14 @@ Additional documentation:
 ## Requirements
 
 - Windows PowerShell
-- Tested Python: 3.12
+- Python 3.12 x64 for the documented constrained installation
 - Node.js 24 LTS and npm (verified host: 24.16.0 / 11.13.0)
 - Local Ollama
 - Local CPU MiniLM model files
 - Windows x64; recommend 16 GB RAM and 10 GB free disk for local dependencies/models (planning estimates)
 - Native `curl.exe` for the optional multipart PowerShell example
 
-Python 3.11 may work, but 3.12 is the tested and recommended version. Ollama and MiniLM inference remain local; the application does not use a cloud AI provider.
+Python 3.12 is the documented requirement: the pinned NumPy and SciPy versions require Python >=3.12, and the constrained Windows environment was verified on 3.12. Other Python versions are not certified by these instructions. Ollama and MiniLM inference remain local; the application does not use a cloud AI provider.
 
 ## Backend Setup
 
@@ -143,16 +158,23 @@ Existing databases created before RAG result snapshots need an explicit additive
 
 This idempotently adds one nullable JSON column without updating existing ticket contents or inventing historical citations. Startup reports an actionable error if that upgrade is missing. `create_all` is not a general migration framework. See [the migration contract](backend/README.md#persisted-rag-results-and-existing-database-upgrade) before upgrading an existing database; do not delete or recreate it to bypass the check.
 
+Existing older tickets tables also need the explicit nullable suggestion-provenance
+upgrade. Phase 16 verified that upgrade with a retained backup and unchanged
+original ticket content. Fresh databases already include it; startup refuses
+missing columns instead of silently migrating.
+See the [separately approved backup/rehearsal/migration plan](backend/README.md#independent-suggestion-provenance-and-existing-database-upgrade).
+
 ### Train the solution model
 
 The included dataset is synthetic:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.evaluate_solution_model
+.\.venv\Scripts\python.exe -m scripts.train_solution_model --legacy-v1
 .\.venv\Scripts\python.exe -m scripts.train_solution_model
 ```
 
-Training creates `models/solution_predictor/v1.json` and refuses to overwrite an existing artifact. The model is a TF-IDF word/character nearest-neighbor predictor, not a rule template. It must not be described as production-calibrated. Reuse the same scikit-learn version for subsequent loads.
+The explicit `--legacy-v1` command reproduces the retained all-84 v1 artifact for the unchanged default application path. It is not an independent evaluation model. The ordinary command separately creates the **unpromoted** `models/solution_predictor/v2.json` candidate; both commands refuse overwrites. Do not select v2 for this demonstration. The expanded corpus contains 150 synthetic examples across 12 classes: 117 training and 33 frozen scenario-holdout rows. Both candidate vectorizers fit only training text. Comparable accuracy declined from 81.82% to 78.79%, so v1 remains active. See the [ML evaluation and limitations](docs/architecture/ml-pipeline.md), including the gardening-query false positive in both models. Reuse the constrained scikit-learn version for reproducible artifacts.
 
 ### Prepare the local embedding model
 
@@ -267,14 +289,35 @@ No database, model or index is assumed to be inside the submission.
 ## Assessment Workflow
 
 1. Create a synthetic ticket.
-2. Optionally run the separately labeled local ML prediction.
+2. For a UI-created ticket, review automatic local ML prediction progress and its separate result. Use **Predict ML solution** for an explicit retry or an API-created ticket.
 3. Search and retrieve local document chunks.
-4. Request a RAG draft. With the default unset threshold, expect a saved investigation draft without calling Ollama, not a knowledge-backed answer.
+4. Request a RAG draft. With the default unset threshold, expect a saved investigation draft without requesting Ollama generation, not a knowledge-backed answer.
 5. Review citations and evidence.
 6. Edit the draft as a human reviewer.
 7. Explicitly confirm and save the final response.
 
 The rule-based ticket actions remain distinct from the trained solution predictor. ML similarity and FAISS similarity are not probabilities or factual-correctness guarantees.
+
+The UI starts automatic ML prediction only after successful creation, using the
+returned ticket ID. Pending/running, success, abstention and failure are displayed
+separately; prediction failure does not undo creation. Reload reads saved results
+without repeating creation or inference. The manual action remains available.
+This is browser-side orchestration, not automatic prediction inside the ticket
+creation API or a durable worker. See the
+[implemented workflow and provenance contract](docs/architecture/ticket-prediction-workflow-proposal.md).
+New rule results, active source and retained ML output remain independently
+identifiable after reload. Saved current-input suggestions can be selected
+without another inference request; human approval stays explicit. Template-input
+and active-at-approval references are distinct. Legacy provenance stays unknown.
+
+### RAG modes and verification scope
+
+| Scope | Status and behavior |
+|---|---|
+| Default safe RAG mode | Implemented. An unset relevance threshold leaves candidates unassessed; ticket RAG saves an investigation draft with no accepted citations and no Ollama generation. Health/model checks may still contact Ollama. |
+| Current live application | The Phase 14 read-only configuration check confirmed that the threshold remains unset. This is a configuration observation, not a new successful live generation or complete service-health check. |
+| Historical integration results | Completed isolated tests used a measured test-only boundary for real cited generation. They did not enable positive generation in the live application. |
+| Isolated experimental demonstration | Explicitly opt-in `synthetic-ten-v1` profile with separate database, knowledge and index copies, pinned corpus/model checks and a separately evaluated cutoff. See the [launcher and limitations](docs/assessment/demonstration-guide.md#isolated-experimental-profile). Multipart requests use independent retrieval and verified answer passages, preserve original cited model drafts, and explicitly decline unsupported components. Both-supported and partial-evidence real scenarios are tested; this is not production calibration. |
 
 ### Evidence, citations and restored history
 
@@ -298,7 +341,7 @@ text itself is not autosaved across reloads.
 
 ## Assessment Compliance
 
-The repository includes ticket workflows, a locally trained synthetic-data solution model, local knowledge processing and retrieval, local Ollama generation, typed dynamic fields, explicit human approval, test suites, evaluation data, sample knowledge documents, and installation documentation. The model uses 84 synthetic labeled examples; reported held-out results are not evidence of real-world generalization. See [ASSESSMENT_AUDIT.md](ASSESSMENT_AUDIT.md) and [requirements mapping](docs/assessment/requirements-mapping.md).
+The repository includes ticket workflows, a locally trained synthetic-data solution model, local knowledge processing and retrieval, local Ollama generation, typed dynamic fields, explicit human approval, test suites, evaluation data, sample knowledge documents, and installation documentation. The retained v1 model uses 84 synthetic labeled examples; the expanded corpus has 150, with its separate candidate fitted on 117 and 33 reserved for evaluation. Synthetic held-out results are not evidence of real-world generalization. See [ASSESSMENT_AUDIT.md](ASSESSMENT_AUDIT.md) and [requirements mapping](docs/assessment/requirements-mapping.md).
 
 ## Test Commands
 
@@ -341,6 +384,10 @@ uploaded filename stems. Missing real-integration prerequisites must be
 reported, not replaced with mocks or described as a successful real run.
 
 ## Verified Assessment Results
+
+The following results record completed acceptance/release checks, not tests
+automatically rerun for each documentation edit or a statement that every
+current live ticket can generate a cited answer.
 
 - Backend: 389 passed, zero skipped, with all real-integration opt-ins enabled
 - Frontend: 172 passed
@@ -393,9 +440,9 @@ Copy [backend/.env.example](backend/.env.example) and [frontend/.env.example](fr
 - FAISS locking is process-local, not cross-process.
 - Legacy runs without complete snapshots cannot restore missing draft/citation details.
 - Privacy filtering is heuristic, not a production privacy boundary.
-- The solution model is trained on 84 synthetic examples.
+- The retained solution model uses 84 synthetic examples; the separate expanded candidate trains on 117 of the 150-example corpus and has lower scenario-holdout accuracy.
 - The test RAG threshold is not production-certified.
-- Existing databases require backup and the explicit snapshot migration; unrelated schema upgrades still need separate migration review.
+- Existing databases require backup and the explicit RAG-snapshot and suggestion-provenance migrations; unrelated schema upgrades still need separate migration review.
 - Committed training/evaluation fixtures and sample knowledge are synthetic. Local databases, uploads, backups, model artifacts and generated operational reports must not be published.
 
 See [ASSESSMENT_AUDIT.md](ASSESSMENT_AUDIT.md) for the release matrix and [backend/README.md](backend/README.md) for API-level documentation.

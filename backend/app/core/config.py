@@ -1,6 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     rag_retrieval_min_accepted_sources: int = Field(default=1, ge=1, le=10)
     rag_retrieval_candidate_limit: int = Field(default=50, ge=10, le=100)
     rag_retrieval_min_similarity: float | None = Field(default=None, ge=-1, le=1)
+    rag_demo_mode_enabled: bool = False
+    rag_demo_profile: Literal["synthetic-ten-v1"] | None = None
     rag_context_max_chars: int = Field(default=6000, ge=1, le=30000)
     rag_allowed_dynamic_field_names: list[FieldName] = Field(default_factory=list, max_length=100)
     ticket_retrieval_query_max_chars: int = Field(default=2000, ge=1, le=10000)
@@ -56,6 +58,44 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_chunk_settings(self) -> Self:
+        if self.rag_demo_mode_enabled:
+            if self.rag_demo_profile is None:
+                raise ValueError("Demo mode requires explicit RAG_DEMO_PROFILE=synthetic-ten-v1.")
+            from sqlalchemy.engine import make_url
+
+            url = make_url(self.database_url)
+            if url.get_backend_name() != "sqlite" or url.database in (None, ":memory:"):
+                raise ValueError("Demo mode requires an isolated SQLite file.")
+            database = Path(url.database).expanduser().resolve()
+            if not database.is_file():
+                raise ValueError("Prepare an isolated demo database copy before enabling demo mode.")
+            protected = Path(__file__).resolve().parents[2] / "data"
+            targets = (database, self.knowledge_storage_dir.resolve(), self.faiss_index_dir.resolve())
+            if any(path.is_relative_to(protected) or protected.is_relative_to(path) for path in targets):
+                raise ValueError("Demo mode must not use genuine database or storage directories.")
+            genuine = protected / "tickets.db"
+            if database.exists() and genuine.exists() and database.samefile(genuine):
+                raise ValueError("Demo database must not be a link to the genuine database.")
+            knowledge, index = targets[1:]
+            if database.is_relative_to(knowledge) or database.is_relative_to(index) or knowledge.is_relative_to(index) or index.is_relative_to(knowledge):
+                raise ValueError("Demo database, knowledge and index storage must be separate.")
+            if (
+                self.embedding_model_name != "sentence-transformers/all-MiniLM-L6-v2"
+                or self.embedding_expected_dimension != 384
+                or self.ollama_model != "llama3.2:3b"
+                or self.document_chunk_size_tokens != 500
+                or self.document_chunk_overlap_tokens != 80
+                or self.embedding_model_revision != "local"
+                or self.embedding_batch_size != 4
+                or self.embedding_window_overlap_tokens != 32
+                or self.rag_retrieval_default_top_k != 5
+                or self.rag_retrieval_max_top_k != 5
+                or self.rag_retrieval_min_accepted_sources != 1
+                or self.rag_retrieval_candidate_limit != 50
+            ):
+                raise ValueError("Demo profile requires the evaluated MiniLM/384, llama3.2:3b and 500/80 chunk configuration.")
+        elif self.rag_demo_profile is not None:
+            raise ValueError("RAG_DEMO_PROFILE requires RAG_DEMO_MODE_ENABLED=true.")
         for origin in self.cors_allowed_origins:
             if not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
                 raise ValueError("CORS origins must be local loopback HTTP addresses.")

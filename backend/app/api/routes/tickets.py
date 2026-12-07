@@ -24,6 +24,7 @@ from app.schemas.ticket import (
     TicketPriority,
     TicketStatus,
     TicketUpdate,
+    SuggestionSelection,
 )
 from app.schemas.rag_api import (
     TicketRAGGenerationRequest,
@@ -49,6 +50,7 @@ from app.services.ticket_intelligence import predict_ticket_priority
 from app.services.ticket_field_values import InvalidTicketFieldValuesError, TicketFieldUpdateConflict
 from app.services.ticket_field_values import get_ticket_field_values
 from app.services.ticket_field_values import update_ticket_field_values
+from app.services.suggestion_provenance import SuggestionConflict, select_suggestion
 
 router = APIRouter(prefix="/tickets", tags=["tickets"])
 
@@ -179,10 +181,26 @@ def predict_ticket_priority_endpoint(
 def generate_ticket_solution_endpoint(
     ticket_id: int, session: Session = Depends(get_db)
 ) -> SolutionSuggestion:
-    suggestion = generate_ticket_solution(session, ticket_id)
+    try:
+        suggestion = generate_ticket_solution(session, ticket_id)
+    except SuggestionConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     if suggestion is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     return suggestion
+
+
+@router.post("/{ticket_id}/active-suggestion", response_model=TicketRead)
+def select_ticket_suggestion(
+    ticket_id: int, selection: SuggestionSelection, session: Session = Depends(get_db),
+) -> Ticket:
+    try:
+        ticket = select_suggestion(session, ticket_id, selection)
+    except SuggestionConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    return ticket
 
 
 @router.post("/{ticket_id}/predict-solution", response_model=MLSolutionPredictionRead)
@@ -221,7 +239,10 @@ def get_ml_solution_prediction_endpoint(ticket_id: int, session: Session = Depen
 def generate_ticket_response_endpoint(
     ticket_id: int, session: Session = Depends(get_db)
 ) -> ResponseDraft:
-    draft = generate_ticket_response(session, ticket_id)
+    try:
+        draft = generate_ticket_response(session, ticket_id)
+    except SuggestionConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     if draft is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ticket not found")
     return draft
@@ -238,10 +259,12 @@ def _rag_orchestration_http_error(error: TicketRAGOrchestrationError) -> JSONRes
         "ollama_malformed_response": (status.HTTP_502_BAD_GATEWAY, "Local generation returned an invalid response."),
         "ollama_failed": (status.HTTP_502_BAD_GATEWAY, "Local generation failed."),
         "malformed_model_output": (status.HTTP_502_BAD_GATEWAY, "Generated response did not meet the required format."),
+        "incomplete_request_coverage": (status.HTTP_502_BAD_GATEWAY, "Local model could not establish complete request coverage. No draft was saved; retry or review manually."),
         "missing_required_citations": (status.HTTP_502_BAD_GATEWAY, "Generated response omitted required source references."),
         "invalid_citations": (status.HTTP_502_BAD_GATEWAY, "Generated response contained invalid source references."),
         "invalid_context": (status.HTTP_502_BAD_GATEWAY, "Retrieved evidence could not be validated."),
         "prompt_too_large": (status.HTTP_422_UNPROCESSABLE_ENTITY, "Ticket and evidence exceed the supported prompt size."),
+        "demo_corpus_mismatch": (status.HTTP_503_SERVICE_UNAVAILABLE, "Demo corpus changed or is unavailable. Reprepare and verify the isolated evaluated corpus."),
         "persistence_failed": (status.HTTP_500_INTERNAL_SERVER_ERROR, "RAG result could not be saved."),
     }
     status_code, detail = error_details.get(

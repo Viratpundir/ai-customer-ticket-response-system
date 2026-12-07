@@ -30,6 +30,48 @@ export interface Ticket {
   created_at: string;
   updated_at: string;
   review_token: string;
+  solution_provenance?: SolutionProvenance | null;
+  active_ml_prediction?: MLSolutionPrediction | null;
+  last_ml_suggestion?: MLSolutionPrediction | null;
+  rule_suggestion_matches_current_input?: boolean | null;
+  generated_response_suggestion?: ResponseSuggestionUse | null;
+}
+
+export type ActiveSuggestion =
+  | { source: "unknown" }
+  | { source: "local_ml"; prediction_run_id: number }
+  | { source: "rule_based"; rule_result_id: string };
+
+export interface RuleSuggestionSnapshot {
+  result_id: string;
+  text: string;
+  ruleset_id: string;
+  ruleset_version: string;
+  input_hash: string;
+  category: string;
+  created_at: string;
+}
+
+export interface ResponseSuggestionUse {
+  suggestion: ActiveSuggestion;
+  suggestion_text: string | null;
+  rule_suggestion: RuleSuggestionSnapshot | null;
+  response_sha256: string;
+  recorded_at: string;
+  relationship: "template_input" | "active_at_approval";
+}
+
+export interface SolutionProvenance {
+  schema_version: 1;
+  active: ActiveSuggestion;
+  last_rule_suggestion: RuleSuggestionSnapshot | null;
+  generated_response: ResponseSuggestionUse | null;
+  final_response: ResponseSuggestionUse | null;
+}
+
+export interface SuggestionSelection {
+  suggestion: Exclude<ActiveSuggestion, { source: "unknown" }>;
+  expected_review_token: string;
 }
 
 export interface TicketCreateRequest {
@@ -298,11 +340,45 @@ export interface TicketRAGGenerationRequest {
   approved_dynamic_field_names?: string[];
 }
 
+export interface RAGExecutionMode {
+  mode: "standard" | "synthetic_demo" | "unrecorded";
+  profile: string | null;
+  ollama_model: string | null;
+  corpus_sha256: string | null;
+  notice: string | null;
+}
+
 export interface RAGContextPolicy {
   allowed_dynamic_field_names: string[];
+  execution_mode?: RAGExecutionMode;
 }
 
 export interface TicketRAGGenerationResponse {
+  request_coverage?: {
+    request_id: string;
+    request_text: string;
+    status: "supported" | "unsupported";
+    source_references: string[];
+    supporting_quote?: string | null;
+    retrieval?: {
+      assessment: RAGRetrievalAssessment;
+      similarity_threshold: number | null;
+      similarity_threshold_met: boolean | null;
+      results: TextKnowledgeSearchResult[];
+      raw_candidates: TextKnowledgeSearchResult[];
+    } | null;
+  }[];
+  component_drafts?: {
+    request_id: string;
+    generated_response: string;
+    source_references: string[];
+  }[];
+  original_generated_response?: string | null;
+  coverage_assessment_called?: boolean | null;
+  execution_mode?: RAGExecutionMode;
+  generation_called?: boolean | null;
+  citation_validation_status?: "validated" | "not_generated" | "unrecorded";
+  excluded_evidence?: TextKnowledgeSearchResult[];
   rag_run: TicketRAGRunPublicRead;
   generated_response: string;
   retrieval_assessment: RAGRetrievalAssessment;
@@ -357,6 +433,8 @@ export interface OllamaHealth {
 }
 
 export interface TextKnowledgeSearchConfiguration {
+  execution_mode?: RAGExecutionMode;
+  production_similarity_threshold?: number | null;
   max_query_chars: number;
   default_top_k: number;
   max_top_k: number;

@@ -16,14 +16,14 @@ class SolutionModelHealth(BaseModel):
 @router.get("/health", response_model=SolutionModelHealth)
 def solution_model_health(request: Request) -> SolutionModelHealth:
     try:
-        from app.services.solution_model import MODEL_NAME, MODEL_VERSION, SolutionModelUnavailable
+        from app.services.solution_model import MODEL_NAME, SolutionModelUnavailable
         from app.services.solution_prediction import PREDICTION_METHOD, get_solution_model
 
         model = get_solution_model(request.app.state.settings.solution_model_path)
         return SolutionModelHealth(
             available=True,
             model_name=MODEL_NAME,
-            model_version=MODEL_VERSION,
+            model_version=model.model_version,
             dataset_version=model.dataset_version,
             prediction_method=PREDICTION_METHOD,
         )

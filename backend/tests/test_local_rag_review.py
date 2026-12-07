@@ -16,6 +16,7 @@ from app.schemas.rag_evaluation import RAGEvaluationReport
 from app.services.ticket_retrieval_query import build_ticket_retrieval_query
 from app.db.session import create_database_engine
 from scripts.migrate_rag_snapshots import migrate_rag_snapshots
+from scripts.migrate_solution_provenance import migrate_solution_provenance
 
 
 pytestmark = pytest.mark.skipif(
@@ -96,6 +97,7 @@ def review_environment(tmp_path_factory):
     migration_engine = create_database_engine(settings.database_url)
     try:
         migrate_rag_snapshots(migration_engine)
+        migrate_solution_provenance(migration_engine)
     finally:
         migration_engine.dispose()
     observations = {
@@ -123,6 +125,38 @@ def review_environment(tmp_path_factory):
 
 @pytest.mark.parametrize("case", CASES, ids=[case[0] for case in CASES])
 def test_real_generation_and_explicit_review(review_environment, monkeypatch, case) -> None:
+    _assert_real_generation_and_explicit_review(review_environment, monkeypatch, case)
+
+
+@pytest.mark.parametrize("iteration", [1, 2, 3])
+def test_refund_review_flag_stability_in_independent_databases(
+    review_environment, monkeypatch, tmp_path, iteration,
+) -> None:
+    _, source_settings, observations = review_environment
+    database = tmp_path / "independent-refund.db"
+    source_path = source_settings.database_url.removeprefix("sqlite:///")
+    with closing(sqlite3.connect(f"file:{Path(source_path).as_posix()}?mode=ro", uri=True)) as source:
+        with closing(sqlite3.connect(database)) as target:
+            source.backup(target)
+    index = tmp_path / "faiss"
+    shutil.copytree(source_settings.faiss_index_dir, index)
+    settings = source_settings.model_copy(update={
+        "database_url": f"sqlite:///{database.as_posix()}", "faiss_index_dir": index,
+    })
+    isolated_observations = {"cases": []}
+    with TestClient(create_app(settings)) as isolated:
+        _assert_real_generation_and_explicit_review(
+            (isolated, settings, isolated_observations), monkeypatch,
+            next(case for case in CASES if case[0] == "refund"),
+        )
+    observation = isolated_observations["cases"][0]
+    observation["iteration"] = iteration
+    observation["database_url"] = settings.database_url
+    observations.setdefault("refund_stability", []).append(observation)
+    assert observation["llm_call_count"] == 1
+
+
+def _assert_real_generation_and_explicit_review(review_environment, monkeypatch, case) -> None:
     client, settings, observations = review_environment
     name, subject, description, expected_document = case
     created = client.post(

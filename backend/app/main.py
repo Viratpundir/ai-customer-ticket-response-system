@@ -20,6 +20,7 @@ from app.db.init_db import initialize_database
 from app.db.session import create_database_engine, create_session_factory
 from app.services.embedding_provider import LocalSentenceTransformerProvider
 from app.services.ollama_client import OllamaClient
+from app.services.rag_demo import RAGDemoError, validate_demo_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = create_database_engine(app_settings.database_url)
         app.state.engine = engine
         app.state.session_factory = create_session_factory(engine)
-        initialize_database(engine)
         try:
+            initialize_database(engine)
+            if app_settings.rag_demo_mode_enabled:
+                with app.state.session_factory() as session:
+                    validate_demo_runtime(session, app_settings, app.state.embedding_provider)
+                models = await app.state.ollama_client.list_models()
+                if not any(model.name == app_settings.ollama_model for model in models):
+                    raise RAGDemoError("Demo requires the installed local Ollama model llama3.2:3b; no download or fallback was attempted.")
             yield
         finally:
             engine.dispose()

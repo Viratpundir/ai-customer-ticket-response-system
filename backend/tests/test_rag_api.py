@@ -600,3 +600,23 @@ def test_route_maps_database_persistence_failure_to_generic_500(
 
     assert response.status_code == 500
     assert response.json()["detail"] == "RAG result could not be saved."
+
+
+def test_incomplete_component_coverage_returns_explicit_gateway_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticket, _, _ = seed_ticket(client)
+
+    async def fail(*args, **kwargs):
+        raise TicketRAGOrchestrationError("incomplete_request_coverage")
+
+    monkeypatch.setattr("app.api.routes.tickets.orchestrate_ticket_rag", fail)
+    response = client.post(f"/api/tickets/{ticket.id}/generate-rag-response")
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Local model could not establish complete request coverage. "
+        "No draft was saved; retry or review manually."
+    )
+    assert client.get(f"/api/tickets/{ticket.id}").json()["generated_response"] == (
+        "Previous draft must survive failures."
+    )

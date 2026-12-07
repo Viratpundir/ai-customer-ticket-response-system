@@ -16,6 +16,7 @@ from app.models.knowledge_document import KnowledgeDocument
 from app.schemas.rag import TicketRAGRetrievedSource, TicketRAGRetrievalRead
 from app.services.document_embeddings import _configuration_fingerprint
 from app.services.embedding_provider import EmbeddingError, EmbeddingProvider
+from app.services.rag_demo import retrieval_threshold, validate_demo_corpus
 from app.services.vector_index import (
     EMBEDDING_DIMENSION,
     InvalidQueryVectorError,
@@ -171,7 +172,8 @@ def retrieve_ticket_knowledge(
             f"top_k must be between 1 and {settings.rag_retrieval_max_top_k}."
         )
     candidate_limit = settings.rag_retrieval_candidate_limit
-    similarity_threshold = settings.rag_retrieval_min_similarity
+    validate_demo_corpus(session, settings)
+    similarity_threshold = retrieval_threshold(settings)
     relevance_assessed = similarity_threshold is not None
 
     embedding_started = perf_counter()

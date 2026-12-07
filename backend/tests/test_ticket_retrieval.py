@@ -706,7 +706,15 @@ def test_text_search_validates_input_and_sanitizes_service_failures(tmp_path: Pa
     settings = Settings(_env_file=None, database_url=f"sqlite:///{tmp_path / 'search.db'}", knowledge_storage_dir=tmp_path / "knowledge", faiss_index_dir=tmp_path / "faiss", rag_retrieval_default_top_k=3, rag_retrieval_max_top_k=3)
     app = create_app(settings)
     with TestClient(app) as client:
-        assert client.get("/api/knowledge/search/config").json() == {"max_query_chars": settings.ticket_retrieval_query_max_chars, "default_top_k": 3, "max_top_k": 3, "similarity_threshold": None}
+        assert client.get("/api/knowledge/search/config").json() == {
+            "max_query_chars": settings.ticket_retrieval_query_max_chars,
+            "default_top_k": 3, "max_top_k": 3, "similarity_threshold": None,
+            "production_similarity_threshold": None,
+            "execution_mode": {
+                "mode": "standard", "profile": None, "ollama_model": "llama3.2:3b",
+                "corpus_sha256": None, "notice": None,
+            },
+        }
         assert client.post("/api/knowledge/search/text", json={"query": "   "}).status_code == 422
         assert client.post("/api/knowledge/search/text", json={"query": "test", "top_k": 11}).status_code == 422
         assert client.post("/api/knowledge/search/text", json={"query": "test", "top_k": 4}).status_code == 422

@@ -1,0 +1,4 @@
+# These synthetic fixtures have byte-level provenance pins; do not rewrite line endings.
+/backend/evaluation/*.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# Markdown's existing two-space hard breaks are intentional in the pinned guides.
+/sample_knowledge/** -text whitespace=-blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

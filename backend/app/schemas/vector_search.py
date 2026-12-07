@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.schemas.rag import RAGAbstentionReason, RAGRetrievalAssessment
+from app.schemas.rag import RAGAbstentionReason, RAGExecutionMode, RAGRetrievalAssessment
 
 
 class VectorSearchRequest(BaseModel):
@@ -64,6 +64,8 @@ class TextKnowledgeSearchResponse(BaseModel):
 
 
 class TextKnowledgeSearchConfiguration(BaseModel):
+    execution_mode: RAGExecutionMode = Field(default_factory=RAGExecutionMode)
+    production_similarity_threshold: float | None = None
     max_query_chars: int
     default_top_k: int
     max_top_k: int

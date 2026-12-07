@@ -11,6 +11,7 @@ import type {
   TicketListResponse,
   TicketListFilters,
   TicketUpdateRequest,
+  SuggestionSelection,
 } from "@/types/api";
 
 export function listTickets(
@@ -89,6 +90,12 @@ export function generateTicketResponseDraft(
 
 export function predictMLSolution(ticketId: number): Promise<MLSolutionPrediction> {
   return apiRequest<MLSolutionPrediction>(`/tickets/${ticketId}/predict-solution`, { method: "POST" });
+}
+
+export function selectTicketSuggestion(ticketId: number, payload: SuggestionSelection): Promise<Ticket> {
+  return apiRequest<Ticket>(`/tickets/${ticketId}/active-suggestion`, {
+    method: "POST", body: jsonBody(payload),
+  });
 }
 
 export async function getMLSolutionPrediction(ticketId: number, signal?: AbortSignal): Promise<MLSolutionPrediction | null> {

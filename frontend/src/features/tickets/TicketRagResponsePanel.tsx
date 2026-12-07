@@ -83,6 +83,29 @@ function RagResult({ response }: { response: TicketRAGGenerationResponse }) {
 
   return (
     <div className="space-y-5" aria-live="polite">
+      <section aria-label="Saved RAG execution mode" className="space-y-2 rounded-md border p-3 text-sm">
+        <p>Saved run mode: {response.execution_mode?.mode === "synthetic_demo" ? `Synthetic demonstration (${response.execution_mode.profile})` : response.execution_mode?.mode === "standard" ? "Standard - demo disabled" : "Historical mode not recorded"}</p>
+        <p>LLM: {response.execution_mode?.ollama_model ?? "Historical model not recorded"}</p>
+        <p>Generation: {response.generation_called === true ? "Local Ollama invoked" : response.generation_called === false ? "Not invoked - abstained before generation" : "Historical invocation not recorded"}</p>
+        <p>Citation validation: {response.citation_validation_status === "validated" ? "Passed structural validation; factual review still required" : response.citation_validation_status === "not_generated" ? "Not applicable - no model generation" : "Historical validation metadata not recorded"}</p>
+        {response.execution_mode?.notice && <p className="text-warning">{response.execution_mode.notice}</p>}
+      </section>
+      {(response.request_coverage?.length ?? 0) > 0 && (
+        <section aria-label="Request coverage" className="space-y-2 rounded-md border p-3 text-sm">
+          <h3 className="font-semibold">
+            {response.request_coverage?.some((part) => part.status === "unsupported")
+              ? "Partial or unsupported response - human investigation required"
+              : "All identified request components addressed - human review required"}
+          </h3>
+          <p>Supported guidance is model-generated. Unsupported-component abstentions are added by the application, not treated as verified answers.</p>
+          <p>Component evidence assessment: {response.coverage_assessment_called ? "Local Ollama invoked" : "No model call - evidence gate rejected the request"}</p>
+          <ul className="space-y-1">
+            {response.request_coverage?.map((part) => (
+              <li key={part.request_id}>{part.request_id}: {part.request_text} - {part.status === "supported" ? "Supported by accepted evidence" : "Unsupported - cannot confirm from available knowledge"}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-label="Retrieval assessment" className="space-y-3">
         {abstentionMessage(response.abstention_reason) && (
           <p className="text-sm text-warning" role="status">{abstentionMessage(response.abstention_reason)}</p>
@@ -136,6 +159,14 @@ function RagResult({ response }: { response: TicketRAGGenerationResponse }) {
         </p>
       </section>
 
+      {response.original_generated_response && (
+        <details className="rounded-md border p-3">
+          <summary className="cursor-pointer text-sm">Original model draft - preserved separately</summary>
+          <p className="mt-2 text-xs text-muted-foreground">The review draft includes application-owned abstentions. This original model text is unchanged and is not approved.</p>
+          <Textarea aria-label="Original model-generated draft" className="mt-2 min-h-32" readOnly value={response.original_generated_response} />
+        </details>
+      )}
+
       {(response.accepted_evidence?.length ?? 0) > 0 && (
         <section aria-label="Accepted evidence" className="space-y-2">
           <h3 className="text-sm font-semibold">Accepted evidence excerpts</h3>
@@ -148,6 +179,18 @@ function RagResult({ response }: { response: TicketRAGGenerationResponse }) {
         </section>
       )}
       <RagEvidenceViewer response={response} />
+      {(response.excluded_evidence?.length ?? 0) > 0 && (
+        <section aria-label="Excluded evidence" className="space-y-2 text-sm">
+          <h3 className="font-semibold">Excluded retrieval candidates - not citable</h3>
+          {response.excluded_evidence?.map((source) => (
+            <details className="rounded-md border p-3" key={source.chunk_id}>
+              <summary>{source.document_filename} - {source.similarity_score.toFixed(6)}</summary>
+              <p>Excluded by retrieval threshold or bounded context selection.</p>
+              <p className="whitespace-pre-wrap">{source.chunk_text}</p>
+            </details>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
@@ -266,6 +309,13 @@ export function TicketRagResponsePanel({
       </div>
 
       <div className="space-y-5 border-t p-5 sm:p-6">
+        <section aria-label="Active RAG mode" className="rounded-md border p-3 text-sm" role="status">
+          {contextPolicy.data?.execution_mode ? <>
+            <p className="font-semibold">{contextPolicy.data.execution_mode.mode === "synthetic_demo" ? `Demo mode enabled: ${contextPolicy.data.execution_mode.profile}` : "Demo mode disabled - standard evidence policy"}</p>
+            <p>Active local LLM: {contextPolicy.data.execution_mode.ollama_model ?? "Not reported"}</p>
+            {contextPolicy.data.execution_mode.notice && <p className="text-warning">{contextPolicy.data.execution_mode.notice}</p>}
+          </> : <p>RAG mode metadata unavailable from this backend; no demonstration profile reported.</p>}
+        </section>
         <section aria-labelledby="approved-context-title" className="space-y-3">
           <div>
             <h3 className="text-sm font-semibold" id="approved-context-title">Optional ticket fields for retrieval</h3>

@@ -90,10 +90,11 @@ function TicketCoreEditor({
     defaultValues: valuesFromTicket(ticket),
   });
   const { reset } = form;
+  const { id, customer_name, subject, description, category, priority, status } = ticket;
 
   useEffect(() => {
-    reset(valuesFromTicket(ticket));
-  }, [reset, ticket]);
+    reset({ customer_name, subject, description, category, priority, status });
+  }, [reset, id, customer_name, subject, description, category, priority, status]);
 
   const mutation = useMutation({
     mutationFn: (payload: TicketUpdateRequest) => updateTicket(ticket.id, payload),

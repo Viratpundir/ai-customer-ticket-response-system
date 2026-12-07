@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.ticket import Ticket, utc_now
 from app.schemas.ticket import FinalResponseSubmit, TicketCreate, TicketRead, TicketUpdate
 from app.services.ticket_field_values import save_ticket_field_values
+from app.services.suggestion_provenance import provenance_condition, provenance_for, response_suggestion_use
 
 
 class FinalResponseConflict(Exception):
@@ -132,6 +133,8 @@ def submit_final_response(
             raise FinalResponseConflict("The ticket changed after review.")
     new_updated_at = max(utc_now(), previous_updated_at + timedelta(microseconds=1))
     previous_response = Ticket.final_response.is_(None) if ticket.final_response is None else Ticket.final_response == ticket.final_response
+    provenance = provenance_for(ticket)
+    provenance.final_response = response_suggestion_use(ticket, provenance, response_data.final_response)
 
     try:
         updated = session.execute(
@@ -143,8 +146,9 @@ def submit_final_response(
                 Ticket.description == ticket.description, Ticket.category == ticket.category,
                 Ticket.priority == ticket.priority, Ticket.predicted_solution == ticket.predicted_solution,
                 Ticket.generated_response == ticket.generated_response,
+                provenance_condition(ticket),
             )
-            .values(final_response=response_data.final_response, status="resolved", updated_at=new_updated_at)
+            .values(final_response=response_data.final_response, status="resolved", updated_at=new_updated_at, solution_provenance=provenance.model_dump(mode="json"))
             .execution_options(synchronize_session=False)
         )
         if updated.rowcount != 1:

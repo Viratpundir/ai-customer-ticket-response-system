@@ -38,6 +38,9 @@ def test_create_ticket(client: TestClient) -> None:
     assert ticket["final_response"] is None
     assert ticket["created_at"]
     assert ticket["updated_at"]
+    assert ticket["solution_provenance"] is None
+    assert ticket["last_ml_suggestion"] is None
+    assert ticket["active_ml_prediction"] is None
 
 
 def test_list_tickets(client: TestClient) -> None:
@@ -63,6 +66,77 @@ def test_get_ticket_by_id_returns_persisted_record_or_404(client: TestClient) ->
     assert response.status_code == 200
     assert response.json() == created
     assert client.get("/api/tickets/999999").status_code == 404
+
+
+def test_legacy_suggestion_is_not_given_invented_origin_or_timestamp(client):
+    from app.models.ticket import Ticket
+
+    ticket = create_ticket(client)
+    with client.app.state.session_factory() as session:
+        record = session.get(Ticket, ticket["id"])
+        record.predicted_solution = "Legacy saved text without provenance."
+        session.commit()
+    current = client.get(f"/api/tickets/{ticket['id']}").json()
+    assert current["solution_provenance"] is None
+    assert current["active_ml_prediction"] is None
+    approved = client.post(f"/api/tickets/{ticket['id']}/final-response", json={
+        "final_response": "Human-only answer.", "expected_review_token": current["review_token"],
+    }).json()
+    assert approved["solution_provenance"]["active"] == {"source": "unknown"}
+    assert approved["solution_provenance"]["last_rule_suggestion"] is None
+    assert approved["solution_provenance"]["final_response"]["suggestion"] == {"source": "unknown"}
+
+
+def test_provenance_migration_preserves_rows_indexes_and_verified_backup(tmp_path):
+    import hashlib
+    import sqlite3
+    from contextlib import closing
+    from sqlalchemy import inspect, text
+    from app.db.session import create_database_engine
+    from scripts.migrate_solution_provenance import migrate_solution_provenance
+
+    path, backup, restored = (tmp_path / name for name in ("legacy.db", "backup.db", "restored.db"))
+    engine = create_database_engine(f"sqlite:///{path}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE tickets (id INTEGER PRIMARY KEY, subject TEXT NOT NULL)"))
+            connection.execute(text("CREATE INDEX ticket_subject_test ON tickets(subject)"))
+            connection.execute(text("INSERT INTO tickets VALUES (7, 'Synthetic legacy ticket')"))
+        with closing(sqlite3.connect(path)) as source, closing(sqlite3.connect(backup)) as target:
+            source.backup(target)
+            assert target.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        backup_hash = hashlib.sha256(backup.read_bytes()).hexdigest()
+        assert migrate_solution_provenance(engine) is True
+        assert migrate_solution_provenance(engine) is False
+        assert next(c for c in inspect(engine).get_columns("tickets") if c["name"] == "solution_provenance")["nullable"] is True
+        assert inspect(engine).get_indexes("tickets")[0]["name"] == "ticket_subject_test"
+        with engine.connect() as connection:
+            assert tuple(connection.execute(text("SELECT * FROM tickets")).one()) == (7, "Synthetic legacy ticket", None)
+            assert connection.execute(text("PRAGMA integrity_check")).scalar() == "ok"
+        assert hashlib.sha256(backup.read_bytes()).hexdigest() == backup_hash
+        with closing(sqlite3.connect(backup)) as source, closing(sqlite3.connect(restored)) as target:
+            source.backup(target)
+            assert target.execute("SELECT * FROM tickets").fetchone() == (7, "Synthetic legacy ticket")
+            assert "solution_provenance" not in [row[1] for row in target.execute("PRAGMA table_info(tickets)")]
+    finally:
+        engine.dispose()
+
+
+def test_startup_refuses_unmigrated_database_without_schema_writes(tmp_path):
+    from sqlalchemy import inspect, text
+    from app.db.init_db import initialize_database
+    from app.db.session import create_database_engine
+
+    engine = create_database_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE TABLE tickets (id INTEGER PRIMARY KEY)"))
+        with pytest.raises(RuntimeError, match="migrate_solution_provenance"):
+            initialize_database(engine)
+        assert inspect(engine).get_table_names() == ["tickets"]
+        assert [c["name"] for c in inspect(engine).get_columns("tickets")] == ["id"]
+    finally:
+        engine.dispose()
 
 
 def test_ticket_pagination(client: TestClient) -> None:
@@ -271,6 +345,8 @@ def test_update_ticket_rejects_invalid_values(
         {"priority": None},
         {"ticket_number": "TKT-CHANGED"},
         {"predicted_solution": "Client supplied value"},
+        {"solution_provenance": {"active": {"source": "unknown"}}},
+        {"active_ml_prediction": {"id": 1}},
     ],
 )
 def test_update_ticket_rejects_empty_null_or_protected_fields(

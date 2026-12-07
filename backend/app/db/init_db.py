@@ -17,6 +17,14 @@ from app.models.ticket_field_value import TicketFieldValue  # noqa: F401
 
 
 def initialize_database(engine: Engine) -> None:
+    schema = inspect(engine)
+    if "tickets" in schema.get_table_names() and "solution_provenance" not in {
+        column["name"] for column in schema.get_columns("tickets")
+    }:
+        raise RuntimeError(
+            "Suggestion provenance migration required. Back up the database, then run "
+            "python -m scripts.migrate_solution_provenance --database-url <database-url>."
+        )
     Base.metadata.create_all(bind=engine)
     if "result_snapshot" not in {
         column["name"] for column in inspect(engine).get_columns("ticket_rag_runs")

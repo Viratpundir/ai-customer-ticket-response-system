@@ -15,9 +15,11 @@ from app.models.rag import TicketRAGRun, TicketRAGSource
 from app.models.ticket import Ticket, utc_now
 from app.models.ticket_field_value import TicketFieldValue
 from app.services.embedding_provider import EmbeddingProvider
-from app.schemas.rag import TicketRAGContextPackage, TicketRAGContextSource
+from app.schemas.rag import TicketRAGContextSource, TicketRAGEvidenceExcerpt
 from app.schemas.rag_orchestrator import (
     GeneratedRAGResponse,
+    RAGComponentDraft,
+    RAGRequestCoverage,
     TicketRAGOrchestrationRead,
     TicketRAGSourceAttribution,
 )
@@ -33,10 +35,15 @@ from app.services.ollama_client import (
     OllamaUnavailableError,
 )
 from app.services.rag_context import build_rag_context
+from app.services.rag_demo import RAGDemoError, execution_mode, retrieval_threshold
 from app.services.rag_prompt import (
     InvalidRAGContextError,
     RAGPromptTooLargeError,
     build_rag_prompt,
+)
+from app.services.rag_request_coverage import (
+    RequestCoverageError, assess_component_evidence, bind_component_sources, component_prompt,
+    compose_review_draft, request_components,
 )
 from app.services.ticket_retrieval import (
     TicketRetrievalEmbeddingCompatibilityError,
@@ -82,6 +89,12 @@ _PROCEDURAL_LANGUAGE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 MAX_RESPONSE_VALIDATION_ATTEMPTS = 2
+_REVIEW_REQUIRED_RESPONSE = re.compile(
+    r"\b(?:review|investigation|investigate|unconfirmed|undetermined|unverified|unknown)\b|"
+    r"\b(?:cannot|can't|can not|unable to)\s+(?:yet\s+)?"
+    r"(?:confirm|determine|verify|guarantee|approve)\b",
+    re.IGNORECASE,
+)
 _RESPONSE_CORRECTION_INSTRUCTIONS = """
 RESPONSE FORMAT CORRECTION
 The previous output failed validation. Generate a fresh response using only the supplied ticket and evidence. Do not repeat or quote the previous output. Return only one valid JSON object with exactly these keys: customer_response, source_references, human_investigation_recommended, insufficient_evidence. For any company-specific claim or procedure, source_references must contain at least one ID from allowed_source_ids that supports it. An empty source_references array is allowed only for clarification-only questions. Never put citations, filenames, or page numbers in customer_response. Do not invent source IDs or metadata.
@@ -259,6 +272,10 @@ def _validate_generated_response(
 
 
 def _failure_code(error: Exception) -> str:
+    if isinstance(error, RequestCoverageError):
+        return "incomplete_request_coverage"
+    if isinstance(error, RAGDemoError):
+        return "demo_corpus_mismatch"
     if isinstance(error, MissingRequiredCitationsError):
         return "missing_required_citations"
     if isinstance(error, InvalidGeneratedCitationsError):
@@ -288,6 +305,41 @@ def _failure_code(error: Exception) -> str:
     if isinstance(error, SQLAlchemyError):
         return "persistence_failed"
     return "rag_execution_failed"
+
+
+async def _generate_validated_response(
+    client: OllamaClient, prompt: TicketRAGPromptPackage, settings: Settings,
+    *, require_citations: bool = False, expected_answer: str | None = None,
+) -> tuple[GeneratedRAGResponse, str]:
+    generation_prompt = _build_generation_user_prompt(prompt)
+    for attempt in range(MAX_RESPONSE_VALIDATION_ATTEMPTS):
+        generation = await client.generate(
+            generation_prompt, system=prompt.system_instructions, format_json=True,
+        )
+        try:
+            raw_response = getattr(generation, "response", None)
+            if not isinstance(raw_response, str):
+                raise InvalidGeneratedRAGResponseError
+            parsed, text = _validate_generated_response(raw_response, prompt, settings)
+            if require_citations and not parsed.insufficient_evidence and not parsed.source_references:
+                raise MissingRequiredCitationsError
+            if (
+                expected_answer is not None and not parsed.insufficient_evidence
+                and text != _clean_text(expected_answer)
+            ):
+                raise InvalidGeneratedRAGResponseError
+            return parsed, text
+        except (
+            InvalidGeneratedRAGResponseError, InvalidGeneratedCitationsError,
+            MissingRequiredCitationsError,
+        ):
+            if attempt + 1 >= MAX_RESPONSE_VALIDATION_ATTEMPTS:
+                raise
+            corrected = _build_response_correction_prompt(prompt)
+            if corrected is None:
+                raise
+            generation_prompt = corrected
+    raise InvalidGeneratedRAGResponseError
 
 
 def _record_failed_run(
@@ -423,6 +475,7 @@ async def orchestrate_ticket_rag(
     query = build_ticket_retrieval_query(
         ticket,
         dynamic_fields,
+        predicted_solution="" if settings.rag_demo_mode_enabled else None,
         max_query_chars=settings.ticket_retrieval_query_max_chars,
     )
     query_hash = sha256(query.encode("utf-8")).hexdigest()
@@ -435,7 +488,7 @@ async def orchestrate_ticket_rag(
         ),
         ollama_model=settings.ollama_model,
         top_k=settings.rag_retrieval_default_top_k,
-        retrieval_threshold=settings.rag_retrieval_min_similarity,
+        retrieval_threshold=retrieval_threshold(settings),
         status="retrieving",
     )
     session.add(run)
@@ -464,6 +517,7 @@ async def orchestrate_ticket_rag(
         retrieval_duration_ms = retrieval_result.retrieval_duration_ms
         retrieval_assessment = retrieval_result.assessment
         context_package = build_rag_context(retrieval_result, settings)
+        components = request_components(ticket, settings)
         evidence_assessment = context_package.evidence_assessment
         abstention_reason = retrieval_result.abstention_reason
         if retrieval_result.results and not context_package.excerpts:
@@ -476,7 +530,7 @@ async def orchestrate_ticket_rag(
         if not retrieval_is_assessed_and_eligible and abstention_reason is None:
             abstention_reason = "insufficient_evidence"
         prompt_package: TicketRAGPromptPackage | None = None
-        if retrieval_is_assessed_and_eligible:
+        if retrieval_is_assessed_and_eligible and not components:
             prompt_package = build_rag_prompt(
                 ticket,
                 context_package,
@@ -505,44 +559,126 @@ async def orchestrate_ticket_rag(
         human_investigation_recommended = not retrieval_is_assessed_and_eligible
         insufficient_evidence = not retrieval_is_assessed_and_eligible
         prompt_was_sent = False
+        coverage_assessment_called = False
+        coverage: list[RAGRequestCoverage] = []
+        component_drafts: list[RAGComponentDraft] = []
+        original_generated_response: str | None = None
+        included_source_ids: set[str] = set()
+        component_sources: dict[int, TicketRAGContextSource] = {}
+        component_excerpts: dict[str, TicketRAGEvidenceExcerpt] = {}
+        raw_candidates = list(retrieval_result.raw_candidates)
 
-        if retrieval_is_assessed_and_eligible and prompt_package is not None:
-            prompt_was_sent = True
-            generation_prompt = _build_generation_user_prompt(prompt_package)
-            for attempt in range(MAX_RESPONSE_VALIDATION_ATTEMPTS):
+        if components:
+            for component in components:
+                focused_ticket = Ticket(
+                    subject=component.request_text, description=component.request_text,
+                    category=ticket.category, priority=ticket.priority,
+                )
+                component_query = build_ticket_retrieval_query(
+                    focused_ticket, predicted_solution="",
+                    max_query_chars=settings.ticket_retrieval_query_max_chars,
+                )
+                component_retrieval = retrieve_ticket_knowledge(
+                    session, component_query, embedding_provider, settings,
+                )
+                if component_retrieval.faiss_generation_id != retrieval_result.faiss_generation_id:
+                    raise InvalidRAGContextError("Index generation changed during component retrieval.")
+                embedding_duration_ms += component_retrieval.embedding_duration_ms
+                retrieval_duration_ms += component_retrieval.retrieval_duration_ms
+                raw_candidates.extend(component_retrieval.raw_candidates)
+                component_context = bind_component_sources(
+                    build_rag_context(component_retrieval, settings), component_sources,
+                )
+                if (
+                    not component_retrieval.evidence_sufficient
+                    or component_context.evidence_assessment != "available_for_review"
+                ):
+                    coverage.append(RAGRequestCoverage(
+                        **component.model_dump(), status="unsupported", retrieval=component_retrieval,
+                    ))
+                    continue
+                assessment_prompt = build_rag_prompt(focused_ticket, component_context, settings)
+                coverage_assessment_called = True
                 generation_started = perf_counter()
                 try:
-                    generation = await ollama_client.generate(
-                        generation_prompt,
-                        system=prompt_package.system_instructions,
-                        format_json=True,
+                    part = await assess_component_evidence(
+                        ollama_client, assessment_prompt, component, component_context,
                     )
                 finally:
-                    generation_duration_ms += round(
-                        (perf_counter() - generation_started) * 1000
-                    )
-                raw_response = getattr(generation, "response", None)
+                    generation_duration_ms += round((perf_counter() - generation_started) * 1000)
+                part.retrieval = component_retrieval
+                coverage.append(part)
+                if part.status == "unsupported":
+                    continue
+                focused_prompt = component_prompt(ticket, part, component_context, settings)
+                prompt_was_sent = True
+                included_source_ids.update(focused_prompt.allowed_source_ids)
+                for excerpt in component_context.excerpts:
+                    if excerpt.source_id not in focused_prompt.allowed_source_ids:
+                        continue
+                    quote = part.supporting_quote
+                    if quote is None:
+                        raise RequestCoverageError("Supported component has no verified answer passage.")
+                    previous = component_excerpts.get(excerpt.source_id)
+                    text = previous.text if previous is not None else ""
+                    if quote not in text:
+                        text = f"{text}\n\n{quote}".strip()
+                    component_excerpts[excerpt.source_id] = excerpt.model_copy(update={
+                        "text": text, "included_char_count": len(text), "truncated": True,
+                    })
+                generation_started = perf_counter()
                 try:
-                    if not isinstance(raw_response, str):
-                        raise InvalidGeneratedRAGResponseError
-                    parsed_response, validated_response = _validate_generated_response(
-                        raw_response,
-                        prompt_package,
-                        settings,
+                    parsed_response, validated_response = await _generate_validated_response(
+                        ollama_client, focused_prompt, settings, require_citations=True,
+                        expected_answer=part.supporting_quote,
                     )
-                except (
-                    InvalidGeneratedRAGResponseError,
-                    InvalidGeneratedCitationsError,
-                    MissingRequiredCitationsError,
-                ):
-                    if attempt + 1 >= MAX_RESPONSE_VALIDATION_ATTEMPTS:
-                        raise
-                    corrected_prompt = _build_response_correction_prompt(prompt_package)
-                    if corrected_prompt is None:
-                        raise
-                    generation_prompt = corrected_prompt
+                finally:
+                    generation_duration_ms += round((perf_counter() - generation_started) * 1000)
+                component_drafts.append(RAGComponentDraft(
+                    request_id=part.request_id, generated_response=validated_response,
+                    source_references=list(parsed_response.source_references),
+                ))
+                if parsed_response.insufficient_evidence:
+                    part.status = "unsupported"
+                    part.source_references = []
                 else:
-                    break
+                    part.source_references = list(parsed_response.source_references)
+                    source_references.extend(
+                        source_id for source_id in parsed_response.source_references
+                        if source_id not in source_references
+                    )
+            generated_response = compose_review_draft(coverage, component_drafts)
+            original_generated_response = (
+                "\n\n".join(draft.generated_response for draft in component_drafts)
+                if component_drafts else None
+            )
+            insufficient_evidence = all(part.status == "unsupported" for part in coverage)
+            retrieval_is_assessed_and_eligible = not insufficient_evidence
+            retrieval_assessment = (
+                "insufficient_evidence" if insufficient_evidence
+                else "results_available" if all(part.status == "supported" for part in coverage)
+                else "partial"
+            )
+            evidence_assessment = (
+                "insufficient_evidence" if insufficient_evidence
+                else "available_for_review" if all(part.status == "supported" for part in coverage)
+                else "partial_evidence"
+            )
+            human_investigation_recommended = True
+            abstention_reason = (
+                "insufficient_evidence" if insufficient_evidence else
+                "partial_evidence" if any(part.status == "unsupported" for part in coverage) else None
+            )
+        elif retrieval_is_assessed_and_eligible and prompt_package is not None:
+            prompt_was_sent = True
+            included_source_ids.update(prompt_package.allowed_source_ids)
+            generation_started = perf_counter()
+            try:
+                parsed_response, validated_response = await _generate_validated_response(
+                    ollama_client, prompt_package, settings,
+                )
+            finally:
+                generation_duration_ms += round((perf_counter() - generation_started) * 1000)
             if parsed_response.insufficient_evidence:
                 generated_response = SAFE_INVESTIGATION_RESPONSE
                 source_references = []
@@ -554,11 +690,16 @@ async def orchestrate_ticket_rag(
                 source_references = list(parsed_response.source_references)
                 human_investigation_recommended = (
                     parsed_response.human_investigation_recommended
+                    or _REVIEW_REQUIRED_RESPONSE.search(validated_response) is not None
                 )
                 insufficient_evidence = False
 
+        response_context_sources = [
+            source.model_copy(update={"included_in_prompt": source.source_id in included_source_ids})
+            for source in (component_sources.values() if components else context_package.sources)
+        ]
         source_records = _source_records(
-            context_package.sources,
+            response_context_sources,
             rag_run_id=run_id,
             prompt_was_sent=prompt_was_sent,
         )
@@ -566,7 +707,7 @@ async def orchestrate_ticket_rag(
         session.flush()
         _validate_persisted_source_references(
             source_references,
-            context_package.sources,
+            response_context_sources,
             source_records,
         )
         final_ticket = session.get(Ticket, ticket_id, populate_existing=True)
@@ -575,7 +716,10 @@ async def orchestrate_ticket_rag(
 
         final_ticket.generated_response = generated_response
         run.status = "insufficient_evidence" if insufficient_evidence else "completed"
-        run.retrieval_sufficient = retrieval_is_assessed_and_eligible and not insufficient_evidence
+        run.retrieval_sufficient = (
+            retrieval_is_assessed_and_eligible and not insufficient_evidence
+            and all(part.status == "supported" for part in coverage)
+        )
         run.human_investigation_recommended = human_investigation_recommended
         run.error_code = None
         run.embedding_duration_ms = embedding_duration_ms
@@ -585,6 +729,18 @@ async def orchestrate_ticket_rag(
         run.completed_at = utc_now()
 
         result = TicketRAGOrchestrationRead(
+            request_coverage=coverage,
+            component_drafts=component_drafts,
+            original_generated_response=original_generated_response,
+            coverage_assessment_called=coverage_assessment_called,
+            execution_mode=execution_mode(settings),
+            generation_called=prompt_was_sent,
+            citation_validation_status="validated" if prompt_was_sent else "not_generated",
+            excluded_evidence=[
+                candidate
+                for candidate in {row.chunk_id: row for row in raw_candidates}.values()
+                if candidate.chunk_id not in {source.chunk_id for source in response_context_sources if source.included_in_prompt}
+            ] if settings.rag_demo_mode_enabled else [],
             run_id=run.id,
             ticket_id=ticket_id,
             status=run.status,
@@ -598,10 +754,9 @@ async def orchestrate_ticket_rag(
             retrieval_assessment=retrieval_assessment,
             evidence_assessment=evidence_assessment,
             abstention_reason=abstention_reason,
-            accepted_evidence=[
+            accepted_evidence=list(component_excerpts.values()) if components else [
                 excerpt for excerpt in context_package.excerpts
-                if prompt_was_sent and prompt_package is not None
-                and excerpt.source_id in prompt_package.allowed_source_ids
+                if prompt_was_sent and excerpt.source_id in included_source_ids
             ],
             embedding_duration_ms=embedding_duration_ms,
             retrieval_duration_ms=retrieval_duration_ms,
@@ -617,7 +772,7 @@ async def orchestrate_ticket_rag(
                     included_in_prompt=source_record.included_in_prompt,
                 )
                 for context_source, source_record in zip(
-                    context_package.sources, source_records, strict=True
+                    response_context_sources, source_records, strict=True
                 )
             ],
         )

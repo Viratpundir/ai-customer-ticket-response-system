@@ -9,6 +9,9 @@ from app.schemas.rag import (
     TicketRAGSourceRead,
     RAGAbstentionReason,
     TicketRAGEvidenceExcerpt,
+    RAGExecutionMode,
+    TicketRAGRetrievedSource,
+    TicketRAGRetrievalRead,
 )
 
 SourceIdentifier = Annotated[
@@ -47,7 +50,45 @@ class TicketRAGSourceAttribution(BaseModel):
     included_in_prompt: bool
 
 
+class RAGRequestComponent(BaseModel):
+    request_id: str = Field(pattern=r"^R[1-8]$")
+    request_text: str = Field(min_length=1, max_length=10000)
+
+
+class GeneratedRequestSupport(BaseModel):
+    supporting_quote: Annotated[str, StringConstraints(strip_whitespace=True, max_length=6000)]
+    source_references: list[SourceIdentifier] = Field(max_length=1)
+
+    @field_validator("source_references")
+    @classmethod
+    def unique_references(cls, values: list[str]) -> list[str]:
+        return GeneratedRAGResponse.require_unique_source_references(values)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class RAGRequestCoverage(RAGRequestComponent):
+    status: Literal["supported", "unsupported"]
+    source_references: list[SourceIdentifier] = Field(default_factory=list)
+    supporting_quote: str | None = None
+    retrieval: TicketRAGRetrievalRead | None = None
+
+
+class RAGComponentDraft(BaseModel):
+    request_id: str = Field(pattern=r"^R[1-8]$")
+    generated_response: str = Field(min_length=1, max_length=10000)
+    source_references: list[SourceIdentifier] = Field(default_factory=list)
+
+
 class TicketRAGOrchestrationRead(BaseModel):
+    request_coverage: list[RAGRequestCoverage] = Field(default_factory=list)
+    component_drafts: list[RAGComponentDraft] = Field(default_factory=list)
+    original_generated_response: str | None = None
+    coverage_assessment_called: bool | None = None
+    execution_mode: RAGExecutionMode = Field(default_factory=RAGExecutionMode)
+    generation_called: bool | None = None
+    citation_validation_status: Literal["validated", "not_generated", "unrecorded"] = "unrecorded"
+    excluded_evidence: list[TicketRAGRetrievedSource] = Field(default_factory=list)
     run_id: int = Field(ge=1)
     ticket_id: int = Field(ge=1)
     status: Literal["completed", "insufficient_evidence"]

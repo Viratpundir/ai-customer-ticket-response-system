@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useParams } from "react-router-dom";
@@ -20,6 +21,7 @@ import {
   predictMLSolution,
   submitFinalResponse,
   updateTicket,
+  selectTicketSuggestion,
 } from "@/services/tickets";
 import { generateRagResponse, getRAGContextPolicy, getRagHistory } from "@/services/rag";
 import { ApiError } from "@/services/api";
@@ -29,6 +31,7 @@ import {
   updateTicketFieldValues,
 } from "@/services/fields";
 import { ticketQueryKeys } from "@/features/tickets/query-keys";
+import { refreshSolutionPrediction, startSolutionPrediction } from "@/features/tickets/solution-prediction";
 import type {
   DynamicField,
   MLSolutionPrediction,
@@ -37,6 +40,7 @@ import type {
   TicketFieldValuesRead,
   TicketListResponse,
   TicketRAGGenerationResponse,
+  SolutionProvenance,
 } from "@/types/api";
 
 vi.mock("@/services/tickets", () => ({
@@ -52,6 +56,7 @@ vi.mock("@/services/tickets", () => ({
   predictMLSolution: vi.fn(),
   generateTicketResponseDraft: vi.fn(),
   submitFinalResponse: vi.fn(),
+  selectTicketSuggestion: vi.fn(),
 }));
 vi.mock("@/services/rag", () => ({ generateRagResponse: vi.fn(), getRAGContextPolicy: vi.fn(), getRagHistory: vi.fn() }));
 vi.mock("@/services/fields", () => ({
@@ -214,17 +219,19 @@ function renderTickets(queryClient = createQueryClient()) {
   };
 }
 
-function renderCreateForm(fields: DynamicField[] = [], queryClient = createQueryClient()) {
+function renderCreateForm(fields: DynamicField[] = [], queryClient = createQueryClient(), showDetail = false) {
   return {
     queryClient,
     ...render(
       <QueryClientProvider client={queryClient}>
+        <StrictMode>
         <MemoryRouter initialEntries={["/tickets/new"]}>
           <Routes>
             <Route path="/tickets/new" element={<TicketCreateForm fields={fields} />} />
-            <Route path="/tickets/:ticketId" element={<CreatedTicketRoute />} />
+            <Route path="/tickets/:ticketId" element={showDetail ? <TicketDetailPage /> : <CreatedTicketRoute />} />
           </Routes>
         </MemoryRouter>
+        </StrictMode>
       </QueryClientProvider>,
     ),
   };
@@ -263,6 +270,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listTickets).mockResolvedValue(makeList([]));
   vi.mocked(getMLSolutionPrediction).mockResolvedValue(null);
+  vi.mocked(predictMLSolution).mockImplementation(async (ticketId) => makeMLPrediction(ticketId));
   vi.mocked(getRAGContextPolicy).mockResolvedValue({ allowed_dynamic_field_names: ["service_region"] });
   vi.mocked(getRagHistory).mockResolvedValue({ latest_run: null, latest_draft_run: null, response: null });
   vi.mocked(getTicket).mockRejectedValue(new ApiError("Ticket not found", 404, null));
@@ -455,6 +463,7 @@ describe("ticket creation", () => {
     await waitFor(() => expect(submit).toBeDisabled());
     await user.click(submit);
     expect(createTicket).toHaveBeenCalledTimes(1);
+    expect(predictMLSolution).not.toHaveBeenCalled();
     expect(createTicket).toHaveBeenCalledWith({
       customer_name: "Jordan Example",
       subject: "Connection issue",
@@ -466,10 +475,326 @@ describe("ticket creation", () => {
 
     resolveCreate(ticket);
     expect(await screen.findByText("Created ticket route 44")).toBeInTheDocument();
+    await waitFor(() => expect(predictMLSolution).toHaveBeenCalledExactlyOnceWith(44));
+  });
+
+  function savedTicketServer(ticket: Ticket) {
+    let current = ticket;
+    let prediction: MLSolutionPrediction | null = null;
+    vi.mocked(createTicket).mockResolvedValue(ticket);
+    vi.mocked(getTicket).mockImplementation(async () => current);
+    vi.mocked(getMLSolutionPrediction).mockImplementation(async () => prediction);
+    return (result: MLSolutionPrediction) => {
+      prediction = result;
+      if (!result.abstained) current = {
+        ...current, predicted_solution: result.predicted_solution,
+        updated_at: "2026-12-01T10:02:00Z", review_token: "b".repeat(64),
+      };
+      return result;
+    };
+  }
+
+  it("automatically predicts after save and preserves returned provenance across navigation", async () => {
+    const ticket = makeTicket(144);
+    const prediction = makeMLPrediction(144, { model_version: "7", dataset_version: "synthetic-v7" });
+    const save = savedTicketServer(ticket);
+    vi.mocked(predictMLSolution).mockImplementation(async () => save(prediction));
+    const queryClient = createQueryClient();
+    const user = userEvent.setup();
+    renderCreateForm([], queryClient, true);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    expect(await screen.findByText("Prediction successful.")).toBeInTheDocument();
+    const section = screen.getByRole("region", { name: "Local ML solution" });
+    expect(await within(section).findByText(prediction.predicted_solution!)).toBeInTheDocument();
+    expect(within(section).getByText(/local-tfidf v7.*tfidf_cosine.*synthetic-v7.*2026-12-01T10:01:00Z/)).toBeInTheDocument();
+    await waitFor(() => expect(queryClient.getQueryData(ticketQueryKeys.solutionPrediction(144))).toEqual(prediction));
+    expect(queryClient.getQueryData<Ticket>(ticketQueryKeys.detail(144))?.review_token).toBe("b".repeat(64));
+    expect(createTicket).toHaveBeenCalledTimes(1);
+    expect(predictMLSolution).toHaveBeenCalledExactlyOnceWith(144);
+  });
+
+  it.each([
+    new ApiError("Local model unavailable", 503, null),
+    new ApiError("Ticket changed during prediction", 409, null),
+    new Error("Network request failed"),
+  ])("keeps ticket creation successful on prediction failure %s and supports explicit manual retry", async (error) => {
+    const ticket = makeTicket(145);
+    const prediction = makeMLPrediction(145);
+    const save = savedTicketServer(ticket);
+    vi.mocked(predictMLSolution).mockRejectedValueOnce(error);
+    const user = userEvent.setup();
+    renderCreateForm([], createQueryClient(), true);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    expect(await screen.findByText("Prediction failed. The ticket was created successfully.")).toBeInTheDocument();
+    expect(screen.getByText(error.message)).toBeInTheDocument();
+    expect(screen.getByText(ticket.ticket_number)).toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Predict ML solution" });
+    await waitFor(() => expect(retry).toBeEnabled());
+    vi.mocked(predictMLSolution).mockImplementation(async () => save(prediction));
+    await user.click(retry);
+    expect(await screen.findByText("Prediction successful.")).toBeInTheDocument();
+    expect(createTicket).toHaveBeenCalledTimes(1);
+    expect(predictMLSolution).toHaveBeenCalledTimes(2);
+  });
+
+  it("records automatic abstention without inventing a saved suggestion", async () => {
+    const ticket = makeTicket(146);
+    const prediction = makeMLPrediction(146, { abstained: true, predicted_solution: null, is_current_suggestion: false });
+    const save = savedTicketServer(ticket);
+    vi.mocked(predictMLSolution).mockImplementation(async () => save(prediction));
+    const client = createQueryClient();
+    const user = userEvent.setup();
+    renderCreateForm([], client, true);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    expect(await screen.findByText("Prediction abstained.")).toBeInTheDocument();
+    expect(screen.getByText("Model abstained")).toBeInTheDocument();
+    expect(screen.getByText("No saved suggestion")).toBeInTheDocument();
+    expect(client.getQueryData<Ticket>(ticketQueryKeys.detail(146))?.predicted_solution).toBeNull();
+    await waitFor(() => expect(client.getQueryData(ticketQueryKeys.solutionPrediction(146))).toEqual(prediction));
+  });
+
+  it("shows queued/running progress, blocks duplicate inference and preserves unsaved core edits", async () => {
+    const ticket = makeTicket(147);
+    const prediction = makeMLPrediction(147);
+    const save = savedTicketServer(ticket);
+    let releaseCancellation!: () => void;
+    let finishPrediction!: (result: MLSolutionPrediction) => void;
+    const client = createQueryClient();
+    vi.spyOn(client, "cancelQueries").mockReturnValueOnce(new Promise<void>((resolve) => { releaseCancellation = resolve; }));
+    vi.mocked(predictMLSolution).mockReturnValue(new Promise((resolve) => { finishPrediction = resolve; }));
+    const user = userEvent.setup();
+    renderCreateForm([], client, true);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    expect(await screen.findByText("Prediction pending.")).toBeInTheDocument();
+    expect(predictMLSolution).not.toHaveBeenCalled();
+    releaseCancellation();
+    expect(await screen.findByText("Prediction running.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Working…" })).toBeDisabled();
+    startSolutionPrediction(client, ticket, "manual");
+    const subject = screen.getByLabelText("Subject");
+    await user.clear(subject);
+    await user.type(subject, "Unsaved human changes");
+    finishPrediction(save(prediction));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Predict ML solution" })).toBeEnabled());
+    expect(subject).toHaveValue("Unsaved human changes");
+    expect(predictMLSolution).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Prediction successful.")).toBeInTheDocument();
+  });
+
+  it("only reads persisted prediction after a fresh page mount, without recreating or predicting", async () => {
+    const ticket = makeTicket(148);
+    const prediction = makeMLPrediction(148);
+    const save = savedTicketServer(ticket);
+    vi.mocked(predictMLSolution).mockImplementation(async () => save(prediction));
+    const user = userEvent.setup();
+    const page = renderCreateForm([], createQueryClient(), true);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    await screen.findByText("Prediction successful.");
+    await waitFor(() => expect(page.queryClient.isMutating()).toBe(0));
+    page.unmount();
+    renderTicketDetail(148, createQueryClient());
+    expect(await screen.findByText("Prediction successful (saved).")).toBeInTheDocument();
+    expect(createTicket).toHaveBeenCalledTimes(1);
+    expect(predictMLSolution).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a GET-only refresh when prediction was saved but refresh failed", async () => {
+    const ticket = makeTicket(149);
+    const prediction = makeMLPrediction(149);
+    const save = savedTicketServer(ticket);
+    let finishPrediction!: (result: MLSolutionPrediction) => void;
+    vi.mocked(predictMLSolution).mockReturnValue(new Promise((resolve) => { finishPrediction = resolve; }));
+    const client = createQueryClient();
+    const user = userEvent.setup();
+    renderCreateForm([], client, true);
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    await screen.findByText("Prediction running.");
+    vi.mocked(getTicket).mockRejectedValue(new Error("Refresh unavailable"));
+    finishPrediction(save(prediction));
+    expect(await screen.findByText(/current ticket state is not confirmed: Refresh unavailable/)).toBeInTheDocument();
+    const refresh = screen.getByRole("button", { name: "Refresh prediction state" });
+    await waitFor(() => expect(refresh).toBeEnabled());
+    vi.mocked(getTicket).mockResolvedValue({ ...ticket, predicted_solution: prediction.predicted_solution });
+    await user.click(refresh);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Refresh prediction state" })).not.toBeInTheDocument());
+    expect(predictMLSolution).toHaveBeenCalledTimes(1);
+    expect(createTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not start inference when ticket creation fails", async () => {
+    vi.mocked(createTicket).mockRejectedValue(new ApiError("Creation failed", 503, null));
+    const user = userEvent.setup();
+    renderCreateForm();
+    await fillRequiredFields(user);
+    await user.click(screen.getByRole("button", { name: "Create ticket" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create ticket" })).toBeEnabled());
+    expect(createTicket).toHaveBeenCalledTimes(1);
+    expect(predictMLSolution).not.toHaveBeenCalled();
+  });
+
+  it("does not overwrite a newer cached ticket with a delayed refresh response", async () => {
+    const client = createQueryClient();
+    const ticket = makeTicket(150);
+    const newer = { ...ticket, subject: "Newer server state", review_token: "c".repeat(64) };
+    client.setQueryData(ticketQueryKeys.detail(150), ticket);
+    let finishRead!: (ticket: Ticket) => void;
+    vi.mocked(getTicket).mockReturnValue(new Promise((resolve) => { finishRead = resolve; }));
+    const refreshing = refreshSolutionPrediction(client, 150);
+    await waitFor(() => expect(getTicket).toHaveBeenCalledWith(150));
+    client.setQueryData(ticketQueryKeys.detail(150), newer);
+    finishRead(ticket);
+    await expect(refreshing).rejects.toThrow("The ticket changed while refreshing");
+    expect(client.getQueryData(ticketQueryKeys.detail(150))).toEqual(newer);
   });
 });
 
 describe("ticket details and edits", () => {
+  it("restores independent rule and ML sources and switches without predicting or approving again", async () => {
+    const prediction = makeMLPrediction(171, { is_current_suggestion: false });
+    const provenance: SolutionProvenance = {
+      schema_version: 1,
+      active: { source: "rule_based", rule_result_id: "rule-171" },
+      last_rule_suggestion: {
+        result_id: "rule-171", text: "Recorded rule text.", ruleset_id: "support-category-rules",
+        ruleset_version: "1", input_hash: "c".repeat(64), category: "technical_issue",
+        created_at: "2026-12-01T10:02:00Z",
+      },
+      generated_response: null, final_response: null,
+    };
+    const ticket = makeTicket(171, {
+      predicted_solution: "Recorded rule text.", solution_provenance: provenance,
+      last_ml_suggestion: prediction, active_ml_prediction: null,
+      rule_suggestion_matches_current_input: true,
+    });
+    const updated = {
+      ...ticket, predicted_solution: prediction.predicted_solution,
+      active_ml_prediction: { ...prediction, is_current_suggestion: true },
+      solution_provenance: { ...provenance, active: { source: "local_ml" as const, prediction_run_id: prediction.id } },
+      review_token: "b".repeat(64), updated_at: "2026-12-01T10:03:00Z",
+    };
+    vi.mocked(getMLSolutionPrediction).mockResolvedValue(prediction);
+    vi.mocked(selectTicketSuggestion).mockResolvedValue(updated);
+    const user = userEvent.setup();
+    const queryClient = createQueryClient();
+    renderTicketDetail(171, queryClient, ticket);
+    const region = await screen.findByRole("region", { name: "Suggestion provenance" });
+    expect(within(region).getByText("Active suggestion source: Rule-based result rule-171")).toBeInTheDocument();
+    expect(within(region).getByText(prediction.predicted_solution!)).toBeInTheDocument();
+    expect(within(region).getByText("Recorded rule text.")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Use saved rule suggestion" })).toBeDisabled();
+    await user.click(within(region).getByRole("button", { name: "Use saved ML suggestion" }));
+    await waitFor(() => expect(queryClient.getQueryData(ticketQueryKeys.detail(171))).toEqual(updated));
+    expect(selectTicketSuggestion).toHaveBeenCalledExactlyOnceWith(171, {
+      suggestion: { source: "local_ml", prediction_run_id: prediction.id },
+      expected_review_token: ticket.review_token,
+    });
+    expect(within(region).getByText("Active suggestion source: Local ML prediction #1")).toBeInTheDocument();
+    expect(predictMLSolution).not.toHaveBeenCalled();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+    expect(within(region).getByText("Recorded rule text.")).toBeInTheDocument();
+  });
+
+  it("keeps an active accepted ML result separate from the latest abstained attempt", async () => {
+    const active = makeMLPrediction(172);
+    const finalUse = {
+      suggestion: { source: "rule_based" as const, rule_result_id: "previous-rule" },
+      suggestion_text: "Earlier rule", rule_suggestion: null,
+      response_sha256: "d".repeat(64), recorded_at: "2026-12-01T10:01:00Z",
+      relationship: "active_at_approval" as const,
+    };
+    vi.mocked(getMLSolutionPrediction).mockResolvedValue({
+      ...active, id: 3, abstained: true, predicted_solution: null, is_current_suggestion: false,
+    });
+    renderTicketDetail(172, createQueryClient(), makeTicket(172, {
+      predicted_solution: active.predicted_solution, active_ml_prediction: active,
+      last_ml_suggestion: { ...active, id: 2, model_version: "2", predicted_solution: "Newer retained ML text.", is_current_suggestion: false },
+      solution_provenance: {
+        schema_version: 1, active: { source: "local_ml", prediction_run_id: active.id },
+        last_rule_suggestion: null, generated_response: null, final_response: finalUse,
+      },
+    }));
+    expect(await screen.findByText("Model abstained")).toBeInTheDocument();
+    const region = screen.getByRole("region", { name: "Suggestion provenance" });
+    expect(within(region).getByText(active.predicted_solution!)).toBeInTheDocument();
+    expect(within(region).getByText("Active historical ML suggestion")).toBeInTheDocument();
+    expect(within(region).getByText("Newer retained ML text.")).toBeInTheDocument();
+    expect(within(region).getByText(/Active suggestion at approval: Rule-based result previous-rule/)).toBeInTheDocument();
+    expect(screen.getByText(/current saved suggestion is the local ML prediction/)).toBeInTheDocument();
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a rejected source switch and preserves the human editor", async () => {
+    const prediction = makeMLPrediction(173, { is_current_suggestion: false });
+    const ticket = makeTicket(173, { last_ml_suggestion: prediction });
+    vi.mocked(selectTicketSuggestion).mockRejectedValue(new ApiError("Ticket changed since it was displayed", 409, null));
+    const user = userEvent.setup();
+    renderTicketDetail(173, createQueryClient(), ticket);
+    await user.type(await screen.findByLabelText("Human-edited final response"), "Unsubmitted human text");
+    const latest = { ...ticket, subject: "Updated elsewhere", review_token: "c".repeat(64) };
+    vi.mocked(getTicket).mockResolvedValue(latest);
+    await user.click(screen.getByRole("button", { name: "Use saved ML suggestion" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").some((node) => node.textContent?.includes("Ticket changed"))).toBe(true));
+    await waitFor(() => expect(screen.getByLabelText("Subject")).toHaveValue("Updated elsewhere"));
+    expect(screen.getByLabelText("Human-edited final response")).toHaveValue("Unsubmitted human text");
+    expect(selectTicketSuggestion).toHaveBeenCalledTimes(1);
+    expect(predictMLSolution).not.toHaveBeenCalled();
+  });
+
+  it("does not invent legacy provenance or enable selecting a stale ML result", async () => {
+    renderTicketDetail(174, createQueryClient(), makeTicket(174, {
+      predicted_solution: "Legacy text", solution_provenance: null,
+      last_ml_suggestion: makeMLPrediction(174, { matches_current_input: false, is_current_suggestion: false }),
+    }));
+    const region = await screen.findByRole("region", { name: "Suggestion provenance" });
+    expect(within(region).getByText("Active suggestion source: Unknown (legacy or unrecorded)")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Use saved ML suggestion" })).toBeDisabled();
+    expect(predictMLSolution).not.toHaveBeenCalled();
+    expect(selectTicketSuggestion).not.toHaveBeenCalled();
+  });
+
+  it("does not revive an older rule suggestion when an accepted ML result later becomes stale", async () => {
+    const ticket = makeTicket(162);
+    const prediction = makeMLPrediction(162);
+    const mlTicket = { ...ticket, predicted_solution: prediction.predicted_solution };
+    vi.mocked(generateTicketSolution).mockImplementation(async () => {
+      vi.mocked(getTicket).mockResolvedValue({ ...ticket, predicted_solution: "Earlier rule suggestion" });
+      return { predicted_solution: "Earlier rule suggestion" };
+    });
+    vi.mocked(predictMLSolution).mockImplementation(async () => {
+      vi.mocked(getTicket).mockResolvedValue(mlTicket);
+      vi.mocked(getMLSolutionPrediction).mockResolvedValue(prediction);
+      return prediction;
+    });
+    vi.mocked(updateTicket).mockImplementation(async (_id, patch) => {
+      const updated = { ...mlTicket, ...patch };
+      vi.mocked(getTicket).mockResolvedValue(updated);
+      vi.mocked(getMLSolutionPrediction).mockResolvedValue({
+        ...prediction, matches_current_input: false, is_current_suggestion: false,
+      });
+      return updated;
+    });
+    const user = userEvent.setup();
+    renderTicketDetail(162, createQueryClient(), ticket);
+    await user.click(await screen.findByRole("button", { name: "Suggest solution" }));
+    await screen.findByRole("region", { name: "Rule-based suggested solution" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Predict ML solution" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Predict ML solution" }));
+    await screen.findByText("Prediction successful.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Predict ML solution" })).toBeEnabled());
+    await user.clear(screen.getByLabelText("Subject"));
+    await user.type(screen.getByLabelText("Subject"), "A different issue");
+    await user.click(screen.getByRole("button", { name: "Save ticket changes" }));
+    await screen.findByText("This earlier prediction no longer matches the current ticket or saved suggestion.");
+    expect(within(screen.getByRole("region", { name: "Saved suggestion" })).getByText(prediction.predicted_solution!)).toBeInTheDocument();
+    expect(screen.queryByText("Earlier rule suggestion")).not.toBeInTheDocument();
+  });
+
   it("runs local ML explicitly and displays its provenance without labeling it as a rule", async () => {
     const ticket = makeTicket(61);
     const prediction = makeMLPrediction(61);
@@ -804,6 +1129,69 @@ describe("ticket details and edits", () => {
 
     resolveClassification({ predicted_category: "billing", confidence_score: 0.8 });
     expect(await screen.findByText("80% rule strength (not a probability)")).toBeInTheDocument();
+  });
+
+  it("labels the isolated demo and saved model without automatically generating or approving", async () => {
+      const mode = {
+        mode: "synthetic_demo" as const, profile: "synthetic-ten-v1",
+        ollama_model: "llama3.2:3b", corpus_sha256: "a".repeat(64),
+        notice: "Synthetic demonstration only. Human review required.",
+      };
+      vi.mocked(getRAGContextPolicy).mockResolvedValue({
+        allowed_dynamic_field_names: [], execution_mode: mode,
+      });
+      const response = makeRagResponse(79, {
+        execution_mode: mode, generation_called: true, citation_validation_status: "validated",
+      });
+      vi.mocked(getRagHistory).mockResolvedValue({
+        latest_run: { ...response.rag_run, error_code: null },
+        latest_draft_run: { ...response.rag_run, error_code: null }, response,
+      });
+      renderTicketDetail(79, createQueryClient(), makeTicket(79));
+      expect(await screen.findByText("Demo mode enabled: synthetic-ten-v1")).toBeInTheDocument();
+      expect(await screen.findByText("Saved run mode: Synthetic demonstration (synthetic-ten-v1)")).toBeInTheDocument();
+      expect(screen.getByText("Active local LLM: llama3.2:3b")).toBeInTheDocument();
+      expect(screen.getByText("Generation: Local Ollama invoked")).toBeInTheDocument();
+      expect(screen.getByText(/Citation validation: Passed structural validation/)).toBeInTheDocument();
+      expect(generateRagResponse).not.toHaveBeenCalled();
+      expect(submitFinalResponse).not.toHaveBeenCalled();
+  });
+
+  it("separates partial review text from the untouched model draft and requires human review", async () => {
+    const original = "Use the official password recovery option.";
+    const response = makeRagResponse(81, {
+      generated_response: `${original}\nUnsupported refund date request: I cannot confirm it from available knowledge.`,
+      original_generated_response: original,
+      coverage_assessment_called: true,
+      request_coverage: [
+        { request_id: "R1", request_text: "How do I reset my password?", status: "supported", source_references: ["S1"] },
+        { request_id: "R2", request_text: "Confirm my refund date.", status: "unsupported", source_references: [] },
+      ],
+      component_drafts: [{ request_id: "R1", generated_response: original, source_references: ["S1"] }],
+    });
+    vi.mocked(getRagHistory).mockResolvedValue({
+      latest_run: { ...response.rag_run, error_code: null },
+      latest_draft_run: { ...response.rag_run, error_code: null }, response,
+    });
+    renderTicketDetail(81, createQueryClient(), makeTicket(81));
+    expect(await screen.findByText("Partial or unsupported response - human investigation required")).toBeInTheDocument();
+    expect(screen.getByText(/Unsupported - cannot confirm from available knowledge/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByText("Original model draft - preserved separately"));
+    expect(screen.getByRole("textbox", { name: "Original model-generated draft" })).toHaveValue(original);
+    expect(screen.getByRole("textbox", { name: "AI-generated response draft" })).toHaveValue(response.generated_response);
+    expect(submitFinalResponse).not.toHaveBeenCalled();
+    expect(generateRagResponse).not.toHaveBeenCalled();
+  });
+
+  it("shows a standard backend as demo disabled", async () => {
+    vi.mocked(getRAGContextPolicy).mockResolvedValue({
+      allowed_dynamic_field_names: [],
+      execution_mode: { mode: "standard", profile: null, ollama_model: "llama3.2:3b", corpus_sha256: null, notice: null },
+    });
+    renderTicketDetail(80, createQueryClient(), makeTicket(80));
+    expect(await screen.findByText("Demo mode disabled - standard evidence policy")).toBeInTheDocument();
+    expect(generateRagResponse).not.toHaveBeenCalled();
   });
 
   it("generates only after explicit click and renders returned assessments, sources, and the draft", async () => {

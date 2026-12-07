@@ -1,15 +1,20 @@
 import re
+from uuid import uuid4
 
-from sqlalchemy import update
 from sqlalchemy.orm import Session
 
-from app.models.ticket import Ticket
-from app.models.solution_prediction import SolutionPredictionRun
+from app.models.ticket import Ticket, utc_now
 from app.schemas.ticket import (
     CategoryPrediction,
     PriorityPrediction,
     ResponseDraft,
     SolutionSuggestion,
+    RuleSuggestionReference,
+    RuleSuggestionSnapshot,
+    ResponseSuggestionUse,
+)
+from app.services.suggestion_provenance import (
+    persist_suggestion, provenance_for, response_hash, rule_input_hash,
 )
 
 _CATEGORY_KEYWORDS = {
@@ -227,12 +232,7 @@ def generate_ticket_solution(
     if ticket is None:
         return None
 
-    category_prediction = classify_category(ticket.subject, ticket.description)
-    ticket.category = category_prediction.predicted_category
-    suggestion = suggest_solution(ticket.subject, ticket.description, ticket.category)
-    ticket.predicted_solution = suggestion.predicted_solution
-    session.execute(update(SolutionPredictionRun).where(SolutionPredictionRun.ticket_id == ticket_id, SolutionPredictionRun.is_current.is_(True)).values(is_current=False))
-    _save_ticket(session, ticket)
+    suggestion, _ = _generate_rule_suggestion(session, ticket, response=False)
     return suggestion
 
 
@@ -243,19 +243,40 @@ def generate_ticket_response(
     if ticket is None:
         return None
 
-    category_prediction = classify_category(ticket.subject, ticket.description)
-    ticket.category = category_prediction.predicted_category
-    ticket.predicted_solution = suggest_solution(
-        ticket.subject, ticket.description, ticket.category
-    ).predicted_solution
-    session.execute(update(SolutionPredictionRun).where(SolutionPredictionRun.ticket_id == ticket_id, SolutionPredictionRun.is_current.is_(True)).values(is_current=False))
-    draft = draft_customer_response(
-        ticket.customer_name,
-        ticket.subject,
-        ticket.description,
-        ticket.category,
-        ticket.predicted_solution,
-    )
-    ticket.generated_response = draft.generated_response
-    _save_ticket(session, ticket)
+    _, draft = _generate_rule_suggestion(session, ticket, response=True)
     return draft
+
+
+def _generate_rule_suggestion(
+    session: Session, ticket: Ticket, *, response: bool,
+) -> tuple[SolutionSuggestion, ResponseDraft | None]:
+    try:
+        category = classify_category(ticket.subject, ticket.description).predicted_category
+        suggestion = suggest_solution(ticket.subject, ticket.description, category)
+        provenance = provenance_for(ticket)
+        rule = RuleSuggestionSnapshot(
+            result_id=uuid4().hex, text=suggestion.predicted_solution,
+            ruleset_id="support-category-rules", ruleset_version="1",
+            input_hash=rule_input_hash(ticket.subject, ticket.description, category),
+            category=category, created_at=utc_now(),
+        )
+        provenance.last_rule_suggestion = rule
+        provenance.active = RuleSuggestionReference(rule_result_id=rule.result_id)
+        draft = draft_customer_response(
+            ticket.customer_name, ticket.subject, ticket.description, category, rule.text,
+        ) if response else None
+        if draft:
+            provenance.generated_response = ResponseSuggestionUse(
+                suggestion=provenance.active, suggestion_text=rule.text, rule_suggestion=rule,
+                response_sha256=response_hash(draft.generated_response), recorded_at=utc_now(),
+                relationship="template_input",
+            )
+        persist_suggestion(
+            session, ticket, provenance, rule.text,
+            extra_values={"category": category, **({"generated_response": draft.generated_response} if draft else {})},
+        )
+        _save_ticket(session, ticket)
+    except Exception:
+        session.rollback()
+        raise
+    return suggestion, draft

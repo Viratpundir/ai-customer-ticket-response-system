@@ -4,10 +4,23 @@ This document records verified implementation and known limitations. It is not a
 
 ## Submission Status
 
-Delivery is a source-only NTT DATA email ZIP, not a hosted deployment or GitHub
-release. Phase 12 reran automated checks in a fresh source-only directory.
-The ZIP itself has not been created; its final inclusion manifest awaits approval.
-Full viewport and process-restart evidence comes from completed Phase 10 checks.
+Delivery is a source-only NTT DATA email ZIP, not a hosted deployment.
+Current acceptance scope, screenshots, model-selection safeguards and limitations
+are recorded in [final verification](docs/assessment/final-verification.md).
+The final delivery report records the verified published commit and archive hashes.
+
+The following is historical Phase 12 evidence, not the current release count.
+After approval, source commit
+`4c3336c4ca73396a84f744ff0280931182712c6e` was pushed to the existing `main`
+branch and the 215-file ZIP was created and fresh-extraction verified on
+7 December 2026. That archive is the historical Phase 12 submission snapshot;
+it does not contain subsequent project changes. Phase 19 creates a new archive
+from the final committed source, with no genuine runtime data.
+
+The results below are historical acceptance/release evidence. Phase 12 reran
+automated checks in a fresh source-only directory. Full viewport and
+process-restart evidence comes from completed Phase 10 checks, not a new
+Phase 14 browser or live-generation run.
 
 - Backend regression with all real-integration opt-ins: 389 passed, zero skipped, 24 deprecation warnings.
 - Frontend regression: 172 passed, including three environment/proxy regression tests.
@@ -36,8 +49,8 @@ Full viewport and process-restart evidence comes from completed Phase 10 checks.
 |---|---|---|---|
 | Ticket create, list, detail, update, status, delete | `backend/app/api/routes/tickets.py`; `frontend/src/features/tickets/TicketsPage.tsx`; `TicketDetailPage.tsx` | Backend and frontend CRUD suites | No authentication or tenant isolation |
 | Fields: customer, subject, description, category, priority, solution, response, status, dates | Ticket model/schema and ticket forms | Ticket, detail, approval, and frontend tests | Direct database edits are outside API review-token protection |
-| Trained one-line solution | `backend/app/services/solution_model.py`; `POST /api/tickets/{id}/predict-solution` | 84 synthetic examples; 67/17 held-out split | Synthetic-only; 1.0 split metrics do not establish real-world generalization |
-| Save prediction and provenance | `solution_prediction_runs`; prediction health/read endpoints | Prediction API and stale-model tests | Rule-based suggestion is separate and can supersede ML provenance |
+| Trained one-line solution | `backend/app/services/solution_model.py`; `POST /api/tickets/{id}/predict-solution` | Retained all-84 v1 active; 150-example corpus candidate evaluated on a frozen 33-row scenario holdout | Candidate not promoted; comparable accuracy/F1 declined; both models have a documented gardening false positive |
+| Save prediction and provenance | `solution_prediction_runs`; nullable `tickets.solution_provenance`; selection/read projections | Prediction, switching, stale-review and migration tests; separately approved Phase 16 migration verified | Historical ML metadata survive; new rule origin persists. Legacy snapshots stay unknown |
 | Local knowledge search | `POST /api/knowledge/search/text`; Knowledge search UI | Search API and frontend tests | Relevance threshold is not production-calibrated |
 | Retrieve embedded chunks | MiniLM provider, document embeddings, FAISS, `POST /api/knowledge/search` | Isolated real MiniLM/FAISS tests | FAISS status validates structure/compatibility, not freshness or correctness |
 | Local RAG generation | `POST /api/tickets/{id}/generate-rag-response`; RAG orchestrator/prompt/context | RAG API, prompt, orchestrator, and real Ollama tests | Model may hallucinate; citation structural validation does not prove factual entailment |
@@ -54,7 +67,7 @@ Full viewport and process-restart evidence comes from completed Phase 10 checks.
 
 The solution model is genuinely trained locally on [solution_training_v1.json](backend/evaluation/solution_training_v1.json). It uses TF-IDF word/character vectors and cosine nearest-neighbor retrieval.
 
-Reported synthetic held-out result:
+Historical row-split result, not comparable to the later scenario-grouped evaluation:
 
 - Training examples: 67
 - Held-out examples: 17
@@ -66,15 +79,46 @@ Reported synthetic held-out result:
 
 These figures come from similar synthetic examples and do not establish real-world accuracy or calibrated confidence.
 
+Phase 18 preserves the original 84 examples and adds 66 in a checksummed extension.
+The comparable baseline fits 51 original rows and the candidate fits 117, with the
+same 33 original scenario-holdout rows. Accuracy is 81.82% versus 78.79%; macro F1
+is 0.7968 versus 0.7837. Both reject the six frozen unrelated examples but falsely
+accept an additional gardening paraphrase. v1 remains active; v2 is unpromoted.
+See the [complete ML methodology](docs/architecture/ml-pipeline.md) and
+[portable paired metrics](backend/evaluation/reports/solution_model_v2_paired_report.json).
+
 ## RAG Assessment
 
-The RAG pipeline retrieves normalized 384-dimensional MiniLM embeddings from local FAISS and distinguishes raw candidates from accepted evidence. Only sufficiently assessed evidence can enter a local Ollama prompt alongside bounded ticket context and explicitly selected, operator-allowed dynamic fields. A saved ML suggestion is unverified and is not citable evidence. Unset, rejected, partial or unusable evidence uses a static investigation response without calling Ollama; the backend reports the actual reason.
+The RAG pipeline retrieves normalized 384-dimensional MiniLM embeddings from local FAISS and distinguishes raw candidates from accepted evidence. Only sufficiently assessed evidence can enter a local Ollama prompt alongside bounded ticket context and explicitly selected, operator-allowed dynamic fields. A saved ML suggestion is unverified and is not citable evidence. Unset, rejected, partial or unusable evidence uses a static investigation response without requesting Ollama generation; the backend reports the actual reason.
 
 Citation validation checks that structured cited IDs map to included source snapshots; unknown/excluded IDs and missing required citations are rejected. The server does not attach citations to satisfy a test. It does not prove semantic entailment or guarantee hallucination prevention.
 
 The original per-run draft, assessment reasons, accepted excerpts and exact citation/source mapping persist atomically in a nullable JSON snapshot and are restored through the history API. Later failures do not hide the last saved draft. Legacy runs without snapshots expose only available metadata. Human edits/final responses remain separate and require explicit approval.
 
 The expanded uploaded-knowledge evaluation contains 46 synthetic cases, including 30 answerable and 16 no-evidence questions, over ten documents/fifteen chunks. A measured boundary is used only in isolated generation tests; it is overfit, rejects valid evidence and is not enabled in the live configuration.
+
+### Current behavior versus proposed work
+
+- **Default safe mode, implemented:** an unset threshold does not promote raw
+  candidates to evidence and does not request Ollama generation. Ollama health
+  and model-list checks are separate from generation.
+- **Current live configuration:** Phase 14 read-only inspection confirmed the
+  threshold remains unset; no generation was requested to make this observation.
+- **Historical integration evidence:** real positive/cited generation passed in
+  isolated fixtures with a test-only measured boundary. Those results are not a
+  current live generation result or production calibration.
+- **Explicit isolated demonstration mode, implemented:** default disabled;
+  pinned synthetic corpus and 0.622269 cutoff, independently gated multipart
+  evidence, validated model-provided citations and real local inference tests.
+  Unsupported components receive application-owned abstention; no automatic approval.
+- **Automatic post-create ML:** implemented in the UI after the create response;
+  prediction failures do not undo creation. Manual prediction remains available,
+  and reload reads saved results without reissuing inference.
+- **Durable rule provenance:** [implemented in Phase 16](docs/architecture/ticket-prediction-workflow-proposal.md);
+  the nullable JSON migration was separately approved and verified in Phase 16.
+  Older evaluator databases still require a backup/rehearsal; fresh schemas need
+  no migration. Draft input and approval
+  context are distinct; neither is proof a human copied a suggestion.
 
 ## Security And Reliability
 
@@ -85,7 +129,7 @@ The expanded uploaded-knowledge evaluation contains 46 synthetic cases, includin
 - Unexpected API failures return generic 500 responses.
 - SQLite foreign keys are enabled.
 - FAISS locking is process-local.
-- Startup creates fresh tables and detects a missing RAG snapshot column. The explicit additive/idempotent migration requires a verified SQLite backup and rehearsal; it does not backfill invented historical data. Other incompatible schemas still require separate migration review.
+- Startup creates fresh tables and rejects missing RAG-snapshot or suggestion-provenance columns. Explicit additive/idempotent migrations require verified SQLite backups and rehearsal; they do not backfill invented history. Other incompatible schemas still require separate migration review.
 - Runtime databases/backups, uploads, indexes, model artifacts, environments, dependencies, logs and generated uploaded-corpus reports are not publication assets. Keep custom runtime/output paths outside the repository or explicitly ignored.
 - CORS allows configured loopback browser origins; it is not an authentication boundary. Keep the unauthenticated API bound to loopback.
 - No production security, privacy, availability, or load certification is claimed.
@@ -97,7 +141,9 @@ The expanded uploaded-knowledge evaluation contains 46 synthetic cases, includin
 - Expose and validate a complete upload-limit configuration endpoint if needed.
 - Evaluate retrieval and generation using representative real approval data.
 - Introduce versioned migration tooling before unrelated or more complex schema upgrades.
-- Review the source-only diff against published `origin/main` before authorizing staging or a release commit.
+- The Phase 12 source review/publication is complete. Any subsequent release
+  requires a fresh diff review and explicit authorization before staging,
+  committing, pushing or replacing the submission archive.
 
 ## Test Commands
 

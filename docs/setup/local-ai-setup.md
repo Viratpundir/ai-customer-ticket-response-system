@@ -37,10 +37,11 @@ as the application's local configuration label.
 ```powershell
 cd backend
 .\.venv\Scripts\python.exe -m scripts.evaluate_solution_model
+.\.venv\Scripts\python.exe -m scripts.train_solution_model --legacy-v1
 .\.venv\Scripts\python.exe -m scripts.train_solution_model
 ```
 
-Training refuses to overwrite `models/solution_predictor/v1.json`. Use the same scikit-learn version used for training.
+The explicit legacy command reproduces the retained all-84 `v1.json` for the unchanged application default; it is not an independent evaluation. Ordinary training creates a separate `v2.json` candidate fitted only on its 117 training rows. Both refuse overwrites. Keep v1 active: v2's grouped holdout accuracy declined; see the [evaluation](../architecture/ml-pipeline.md), including both models' gardening-query limitation. Use the constrained scikit-learn version.
 
 ## Ollama
 

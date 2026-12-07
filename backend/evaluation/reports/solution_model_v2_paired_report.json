@@ -1,0 +1,1576 @@
+{
+  "baseline": {
+    "dataset_version": "synthetic-support-solutions-v1",
+    "dataset_sha256": "5ff42e2d59ee767e55f4a22bde28dec5eb2fe6d3c927c76e9090a9f15699e32d",
+    "seed": 42,
+    "threshold": 0.25,
+    "training_examples": 51,
+    "evaluation_examples": 33,
+    "evaluation_strategy": "frozen_scenario_holdout",
+    "training_ids": [
+      "reset-01",
+      "reset-02",
+      "reset-03",
+      "reset-05",
+      "reset-06",
+      "reset-07",
+      "access-02",
+      "access-03",
+      "access-05",
+      "access-07",
+      "login-03",
+      "login-05",
+      "login-06",
+      "bill-02",
+      "bill-04",
+      "bill-07",
+      "refund-01",
+      "refund-02",
+      "refund-03",
+      "refund-05",
+      "refund-06",
+      "refund-07",
+      "pay-02",
+      "pay-03",
+      "pay-05",
+      "pay-07",
+      "vpn-01",
+      "vpn-02",
+      "vpn-04",
+      "vpn-05",
+      "vpn-06",
+      "net-01",
+      "net-03",
+      "net-04",
+      "net-05",
+      "net-06",
+      "net-07",
+      "install-05",
+      "hardware-01",
+      "hardware-02",
+      "hardware-04",
+      "hardware-05",
+      "hardware-06",
+      "hardware-07",
+      "mail-02",
+      "mail-03",
+      "mail-05",
+      "mail-07",
+      "config-03",
+      "config-04",
+      "config-07"
+    ],
+    "evaluation_ids": [
+      "reset-04",
+      "access-01",
+      "access-04",
+      "access-06",
+      "login-01",
+      "login-02",
+      "login-04",
+      "login-07",
+      "bill-01",
+      "bill-03",
+      "bill-05",
+      "bill-06",
+      "refund-04",
+      "pay-01",
+      "pay-04",
+      "pay-06",
+      "vpn-03",
+      "vpn-07",
+      "net-02",
+      "install-01",
+      "install-02",
+      "install-03",
+      "install-04",
+      "install-06",
+      "install-07",
+      "hardware-03",
+      "mail-01",
+      "mail-04",
+      "mail-06",
+      "config-01",
+      "config-02",
+      "config-05",
+      "config-06"
+    ],
+    "training_groups": [
+      "account_access:denied",
+      "account_access:disabled",
+      "account_configuration:display-name",
+      "account_configuration:preferences",
+      "billing_discrepancy:duplicate-charge",
+      "email_issue:incoming-sync",
+      "hardware_issue:dock",
+      "hardware_issue:monitor",
+      "hardware_issue:power",
+      "login_failure:redirect-loop",
+      "network_connectivity:ethernet",
+      "network_connectivity:wifi-association",
+      "network_connectivity:wifi-drops",
+      "password_reset:expired-link",
+      "password_reset:forgotten",
+      "payment_failure:processor-error",
+      "payment_failure:saved-method",
+      "refund_review:eligibility",
+      "refund_review:request",
+      "software_installation:update-error",
+      "vpn_connectivity:connect"
+    ],
+    "evaluation_groups": [
+      "account_access:lockout",
+      "account_configuration:contact",
+      "billing_discrepancy:amount-mismatch",
+      "email_issue:outgoing",
+      "hardware_issue:keyboard",
+      "login_failure:form-error",
+      "network_connectivity:no-connectivity",
+      "password_reset:missing-email",
+      "payment_failure:declined",
+      "refund_review:status",
+      "software_installation:installer-error",
+      "vpn_connectivity:drops"
+    ],
+    "model_version": "2-8587c1e6ba608c0b",
+    "macro_precision": 0.8194444444444445,
+    "macro_recall": 0.8541666666666666,
+    "macro_f1": 0.796825396825397,
+    "weighted_f1": 0.8176046176046177,
+    "per_class": {
+      "account_access": {
+        "precision": 1.0,
+        "recall": 0.3333333333333333,
+        "f1": 0.5,
+        "support": 3
+      },
+      "account_configuration": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 4
+      },
+      "billing_discrepancy": {
+        "precision": 0.6666666666666666,
+        "recall": 0.5,
+        "f1": 0.5714285714285714,
+        "support": 4
+      },
+      "email_issue": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 3
+      },
+      "hardware_issue": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1
+      },
+      "login_failure": {
+        "precision": 1.0,
+        "recall": 0.75,
+        "f1": 0.8571428571428571,
+        "support": 4
+      },
+      "network_connectivity": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1
+      },
+      "password_reset": {
+        "precision": 0.3333333333333333,
+        "recall": 1.0,
+        "f1": 0.5,
+        "support": 1
+      },
+      "payment_failure": {
+        "precision": 0.6666666666666666,
+        "recall": 0.6666666666666666,
+        "f1": 0.6666666666666666,
+        "support": 3
+      },
+      "refund_review": {
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1": 0.6666666666666666,
+        "support": 1
+      },
+      "software_installation": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 6
+      },
+      "vpn_connectivity": {
+        "precision": 0.6666666666666666,
+        "recall": 1.0,
+        "f1": 0.8,
+        "support": 2
+      }
+    },
+    "confusion_matrix": {
+      "true_labels": [
+        "account_access",
+        "account_configuration",
+        "billing_discrepancy",
+        "email_issue",
+        "hardware_issue",
+        "login_failure",
+        "network_connectivity",
+        "password_reset",
+        "payment_failure",
+        "refund_review",
+        "software_installation",
+        "vpn_connectivity"
+      ],
+      "predicted_labels": [
+        "account_access",
+        "account_configuration",
+        "billing_discrepancy",
+        "email_issue",
+        "hardware_issue",
+        "login_failure",
+        "network_connectivity",
+        "password_reset",
+        "payment_failure",
+        "refund_review",
+        "software_installation",
+        "vpn_connectivity",
+        "__abstain__"
+      ],
+      "counts": [
+        [
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          4,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ]
+      ]
+    },
+    "similarity_distributions": {
+      "in_domain": {
+        "count": 33,
+        "min": 0.25634951268339295,
+        "max": 0.5893787041322822,
+        "mean": 0.39263191883266624,
+        "quartiles": [
+          0.34819860023043553,
+          0.3845122942771109,
+          0.4426755805787345
+        ]
+      },
+      "accepted": {
+        "count": 33,
+        "min": 0.25634951268339295,
+        "max": 0.5893787041322822,
+        "mean": 0.39263191883266624,
+        "quartiles": [
+          0.34819860023043553,
+          0.3845122942771109,
+          0.4426755805787345
+        ]
+      },
+      "abstained": {
+        "count": 0,
+        "min": null,
+        "max": null,
+        "mean": null,
+        "quartiles": null
+      },
+      "unrelated": {
+        "count": 6,
+        "min": 0.14572652534729544,
+        "max": 0.22752795516525365,
+        "mean": 0.18443278754318423,
+        "quartiles": [
+          0.15177257635840868,
+          0.18233730839319434,
+          0.21589679880831414
+        ]
+      }
+    },
+    "predictions": [
+      {
+        "id": "reset-04",
+        "group_id": "password_reset:missing-email",
+        "expected": "password_reset",
+        "predicted": "password_reset",
+        "similarity": 0.471540532844144,
+        "abstained": false
+      },
+      {
+        "id": "access-01",
+        "group_id": "account_access:lockout",
+        "expected": "account_access",
+        "predicted": "password_reset",
+        "similarity": 0.3293218042844234,
+        "abstained": false
+      },
+      {
+        "id": "access-04",
+        "group_id": "account_access:lockout",
+        "expected": "account_access",
+        "predicted": "password_reset",
+        "similarity": 0.27723993830655563,
+        "abstained": false
+      },
+      {
+        "id": "access-06",
+        "group_id": "account_access:lockout",
+        "expected": "account_access",
+        "predicted": "account_access",
+        "similarity": 0.4037426438132531,
+        "abstained": false
+      },
+      {
+        "id": "login-01",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "login_failure",
+        "similarity": 0.38865743849764023,
+        "abstained": false
+      },
+      {
+        "id": "login-02",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "vpn_connectivity",
+        "similarity": 0.36621558872789656,
+        "abstained": false
+      },
+      {
+        "id": "login-04",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "login_failure",
+        "similarity": 0.4021432628828338,
+        "abstained": false
+      },
+      {
+        "id": "login-07",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "login_failure",
+        "similarity": 0.40470174481974963,
+        "abstained": false
+      },
+      {
+        "id": "bill-01",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "billing_discrepancy",
+        "similarity": 0.32998828552733156,
+        "abstained": false
+      },
+      {
+        "id": "bill-03",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "refund_review",
+        "similarity": 0.34996124945130985,
+        "abstained": false
+      },
+      {
+        "id": "bill-05",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "billing_discrepancy",
+        "similarity": 0.36556422549464357,
+        "abstained": false
+      },
+      {
+        "id": "bill-06",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "payment_failure",
+        "similarity": 0.25634951268339295,
+        "abstained": false
+      },
+      {
+        "id": "refund-04",
+        "group_id": "refund_review:status",
+        "expected": "refund_review",
+        "predicted": "refund_review",
+        "similarity": 0.45013433187687063,
+        "abstained": false
+      },
+      {
+        "id": "pay-01",
+        "group_id": "payment_failure:declined",
+        "expected": "payment_failure",
+        "predicted": "payment_failure",
+        "similarity": 0.3845122942771109,
+        "abstained": false
+      },
+      {
+        "id": "pay-04",
+        "group_id": "payment_failure:declined",
+        "expected": "payment_failure",
+        "predicted": "billing_discrepancy",
+        "similarity": 0.31615350983785023,
+        "abstained": false
+      },
+      {
+        "id": "pay-06",
+        "group_id": "payment_failure:declined",
+        "expected": "payment_failure",
+        "predicted": "payment_failure",
+        "similarity": 0.5893787041322822,
+        "abstained": false
+      },
+      {
+        "id": "vpn-03",
+        "group_id": "vpn_connectivity:drops",
+        "expected": "vpn_connectivity",
+        "predicted": "vpn_connectivity",
+        "similarity": 0.4290413465453498,
+        "abstained": false
+      },
+      {
+        "id": "vpn-07",
+        "group_id": "vpn_connectivity:drops",
+        "expected": "vpn_connectivity",
+        "predicted": "vpn_connectivity",
+        "similarity": 0.48541277645050124,
+        "abstained": false
+      },
+      {
+        "id": "net-02",
+        "group_id": "network_connectivity:no-connectivity",
+        "expected": "network_connectivity",
+        "predicted": "network_connectivity",
+        "similarity": 0.49798732543507557,
+        "abstained": false
+      },
+      {
+        "id": "install-01",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.44804082653414196,
+        "abstained": false
+      },
+      {
+        "id": "install-02",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.36297952197808087,
+        "abstained": false
+      },
+      {
+        "id": "install-03",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.32069188408905025,
+        "abstained": false
+      },
+      {
+        "id": "install-04",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.3092644914341797,
+        "abstained": false
+      },
+      {
+        "id": "install-06",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.44514227063740586,
+        "abstained": false
+      },
+      {
+        "id": "install-07",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.547689443166996,
+        "abstained": false
+      },
+      {
+        "id": "hardware-03",
+        "group_id": "hardware_issue:keyboard",
+        "expected": "hardware_issue",
+        "predicted": "hardware_issue",
+        "similarity": 0.3224266336421012,
+        "abstained": false
+      },
+      {
+        "id": "mail-01",
+        "group_id": "email_issue:outgoing",
+        "expected": "email_issue",
+        "predicted": "email_issue",
+        "similarity": 0.42802739787874494,
+        "abstained": false
+      },
+      {
+        "id": "mail-04",
+        "group_id": "email_issue:outgoing",
+        "expected": "email_issue",
+        "predicted": "email_issue",
+        "similarity": 0.39953739008196165,
+        "abstained": false
+      },
+      {
+        "id": "mail-06",
+        "group_id": "email_issue:outgoing",
+        "expected": "email_issue",
+        "predicted": "email_issue",
+        "similarity": 0.4426755805787345,
+        "abstained": false
+      },
+      {
+        "id": "config-01",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.3587046627552006,
+        "abstained": false
+      },
+      {
+        "id": "config-02",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.3570326680262357,
+        "abstained": false
+      },
+      {
+        "id": "config-05",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.368395434556502,
+        "abstained": false
+      },
+      {
+        "id": "config-06",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.34819860023043553,
+        "abstained": false
+      }
+    ],
+    "top_1_accuracy": 0.8181818181818182,
+    "top_3_accuracy": 1.0,
+    "mean_reciprocal_rank_at_3": 0.904040404040404,
+    "coverage": 1.0,
+    "abstention_rate": 0.0,
+    "unrelated_examples": 6,
+    "unrelated_accepted": 0
+  },
+  "expanded": {
+    "dataset_version": "synthetic-support-solutions-v2",
+    "dataset_sha256": "04d57f19845b55585264b01a13c438906b5526520dd846c43f9ad560dd099208",
+    "seed": 42,
+    "threshold": 0.25,
+    "training_examples": 117,
+    "evaluation_examples": 33,
+    "evaluation_strategy": "frozen_scenario_holdout",
+    "training_ids": [
+      "reset-01",
+      "reset-02",
+      "reset-03",
+      "reset-05",
+      "reset-06",
+      "reset-07",
+      "access-02",
+      "access-03",
+      "access-05",
+      "access-07",
+      "login-03",
+      "login-05",
+      "login-06",
+      "bill-02",
+      "bill-04",
+      "bill-07",
+      "refund-01",
+      "refund-02",
+      "refund-03",
+      "refund-05",
+      "refund-06",
+      "refund-07",
+      "pay-02",
+      "pay-03",
+      "pay-05",
+      "pay-07",
+      "vpn-01",
+      "vpn-02",
+      "vpn-04",
+      "vpn-05",
+      "vpn-06",
+      "net-01",
+      "net-03",
+      "net-04",
+      "net-05",
+      "net-06",
+      "net-07",
+      "install-05",
+      "hardware-01",
+      "hardware-02",
+      "hardware-04",
+      "hardware-05",
+      "hardware-06",
+      "hardware-07",
+      "mail-02",
+      "mail-03",
+      "mail-05",
+      "mail-07",
+      "config-03",
+      "config-04",
+      "config-07",
+      "reset-08",
+      "reset-09",
+      "reset-10",
+      "reset-11",
+      "reset-12",
+      "reset-13",
+      "access-08",
+      "access-09",
+      "access-10",
+      "access-11",
+      "access-12",
+      "access-13",
+      "login-08",
+      "login-09",
+      "login-10",
+      "login-11",
+      "login-12",
+      "login-13",
+      "bill-08",
+      "bill-09",
+      "bill-10",
+      "bill-11",
+      "bill-12",
+      "bill-13",
+      "refund-08",
+      "refund-09",
+      "refund-10",
+      "refund-11",
+      "refund-12",
+      "refund-13",
+      "pay-08",
+      "pay-09",
+      "pay-10",
+      "pay-11",
+      "pay-12",
+      "pay-13",
+      "vpn-08",
+      "vpn-09",
+      "vpn-10",
+      "vpn-11",
+      "vpn-12",
+      "net-08",
+      "net-09",
+      "net-10",
+      "net-11",
+      "net-12",
+      "install-08",
+      "install-09",
+      "install-10",
+      "install-11",
+      "install-12",
+      "hardware-08",
+      "hardware-09",
+      "hardware-10",
+      "hardware-11",
+      "hardware-12",
+      "mail-08",
+      "mail-09",
+      "mail-10",
+      "mail-11",
+      "mail-12",
+      "config-08",
+      "config-09",
+      "config-10",
+      "config-11",
+      "config-12"
+    ],
+    "evaluation_ids": [
+      "reset-04",
+      "access-01",
+      "access-04",
+      "access-06",
+      "login-01",
+      "login-02",
+      "login-04",
+      "login-07",
+      "bill-01",
+      "bill-03",
+      "bill-05",
+      "bill-06",
+      "refund-04",
+      "pay-01",
+      "pay-04",
+      "pay-06",
+      "vpn-03",
+      "vpn-07",
+      "net-02",
+      "install-01",
+      "install-02",
+      "install-03",
+      "install-04",
+      "install-06",
+      "install-07",
+      "hardware-03",
+      "mail-01",
+      "mail-04",
+      "mail-06",
+      "config-01",
+      "config-02",
+      "config-05",
+      "config-06"
+    ],
+    "training_groups": [
+      "account_access:denied",
+      "account_access:disabled",
+      "account_configuration:display-name",
+      "account_configuration:preferences",
+      "billing_discrepancy:duplicate-charge",
+      "email_issue:incoming-sync",
+      "hardware_issue:dock",
+      "hardware_issue:monitor",
+      "hardware_issue:power",
+      "login_failure:redirect-loop",
+      "network_connectivity:ethernet",
+      "network_connectivity:wifi-association",
+      "network_connectivity:wifi-drops",
+      "password_reset:expired-link",
+      "password_reset:forgotten",
+      "password_reset:password-policy",
+      "payment_failure:processor-error",
+      "payment_failure:saved-method",
+      "refund_review:eligibility",
+      "refund_review:request",
+      "software_installation:update-error",
+      "vpn_connectivity:connect"
+    ],
+    "evaluation_groups": [
+      "account_access:lockout",
+      "account_configuration:contact",
+      "billing_discrepancy:amount-mismatch",
+      "email_issue:outgoing",
+      "hardware_issue:keyboard",
+      "login_failure:form-error",
+      "network_connectivity:no-connectivity",
+      "password_reset:missing-email",
+      "payment_failure:declined",
+      "refund_review:status",
+      "software_installation:installer-error",
+      "vpn_connectivity:drops"
+    ],
+    "model_version": "2-1966b5085f8a762d",
+    "macro_precision": 0.8194444444444443,
+    "macro_recall": 0.7847222222222222,
+    "macro_f1": 0.7836940836940838,
+    "weighted_f1": 0.8253181162272071,
+    "per_class": {
+      "account_access": {
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "f1": 0.8,
+        "support": 3
+      },
+      "account_configuration": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 4
+      },
+      "billing_discrepancy": {
+        "precision": 0.6666666666666666,
+        "recall": 0.5,
+        "f1": 0.5714285714285714,
+        "support": 4
+      },
+      "email_issue": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 3
+      },
+      "hardware_issue": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "login_failure": {
+        "precision": 1.0,
+        "recall": 0.75,
+        "f1": 0.8571428571428571,
+        "support": 4
+      },
+      "network_connectivity": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1
+      },
+      "password_reset": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1
+      },
+      "payment_failure": {
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "f1": 0.8,
+        "support": 3
+      },
+      "refund_review": {
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1": 0.6666666666666666,
+        "support": 1
+      },
+      "software_installation": {
+        "precision": 1.0,
+        "recall": 0.8333333333333334,
+        "f1": 0.9090909090909091,
+        "support": 6
+      },
+      "vpn_connectivity": {
+        "precision": 0.6666666666666666,
+        "recall": 1.0,
+        "f1": 0.8,
+        "support": 2
+      }
+    },
+    "confusion_matrix": {
+      "true_labels": [
+        "account_access",
+        "account_configuration",
+        "billing_discrepancy",
+        "email_issue",
+        "hardware_issue",
+        "login_failure",
+        "network_connectivity",
+        "password_reset",
+        "payment_failure",
+        "refund_review",
+        "software_installation",
+        "vpn_connectivity"
+      ],
+      "predicted_labels": [
+        "account_access",
+        "account_configuration",
+        "billing_discrepancy",
+        "email_issue",
+        "hardware_issue",
+        "login_failure",
+        "network_connectivity",
+        "password_reset",
+        "payment_failure",
+        "refund_review",
+        "software_installation",
+        "vpn_connectivity",
+        "__abstain__"
+      ],
+      "counts": [
+        [
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          4,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          5,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2,
+          0
+        ]
+      ]
+    },
+    "similarity_distributions": {
+      "in_domain": {
+        "count": 33,
+        "min": 0.16357673530968347,
+        "max": 0.5060737683912504,
+        "mean": 0.3302008754013507,
+        "quartiles": [
+          0.2908357190188917,
+          0.32364654222417655,
+          0.36690100002255016
+        ]
+      },
+      "accepted": {
+        "count": 29,
+        "min": 0.2544409846719734,
+        "max": 0.5060737683912504,
+        "mean": 0.3464261729668586,
+        "quartiles": [
+          0.3072753983455709,
+          0.34328648657807626,
+          0.37831897601021997
+        ]
+      },
+      "abstained": {
+        "count": 4,
+        "min": 0.16357673530968347,
+        "max": 0.24429499747478908,
+        "mean": 0.2125674680514181,
+        "quartiles": [
+          0.19012458169552712,
+          0.2211990697105999,
+          0.2436419560664909
+        ]
+      },
+      "unrelated": {
+        "count": 6,
+        "min": 0.12127829839144613,
+        "max": 0.18594364877591882,
+        "mean": 0.15872802830951319,
+        "quartiles": [
+          0.1426408586144303,
+          0.16399503941794302,
+          0.17722376898491227
+        ]
+      }
+    },
+    "predictions": [
+      {
+        "id": "reset-04",
+        "group_id": "password_reset:missing-email",
+        "expected": "password_reset",
+        "predicted": "password_reset",
+        "similarity": 0.41721890981516935,
+        "abstained": false
+      },
+      {
+        "id": "access-01",
+        "group_id": "account_access:lockout",
+        "expected": "account_access",
+        "predicted": "account_access",
+        "similarity": 0.2955301748854465,
+        "abstained": false
+      },
+      {
+        "id": "access-04",
+        "group_id": "account_access:lockout",
+        "expected": "account_access",
+        "predicted": "__abstain__",
+        "similarity": 0.19897386382414167,
+        "abstained": true
+      },
+      {
+        "id": "access-06",
+        "group_id": "account_access:lockout",
+        "expected": "account_access",
+        "predicted": "account_access",
+        "similarity": 0.36690100002255016,
+        "abstained": false
+      },
+      {
+        "id": "login-01",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "login_failure",
+        "similarity": 0.34480911892722327,
+        "abstained": false
+      },
+      {
+        "id": "login-02",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "vpn_connectivity",
+        "similarity": 0.354138313104997,
+        "abstained": false
+      },
+      {
+        "id": "login-04",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "login_failure",
+        "similarity": 0.37831897601021997,
+        "abstained": false
+      },
+      {
+        "id": "login-07",
+        "group_id": "login_failure:form-error",
+        "expected": "login_failure",
+        "predicted": "login_failure",
+        "similarity": 0.3551942214745163,
+        "abstained": false
+      },
+      {
+        "id": "bill-01",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "billing_discrepancy",
+        "similarity": 0.26955307592425504,
+        "abstained": false
+      },
+      {
+        "id": "bill-03",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "refund_review",
+        "similarity": 0.3148620357204731,
+        "abstained": false
+      },
+      {
+        "id": "bill-05",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "billing_discrepancy",
+        "similarity": 0.32364654222417655,
+        "abstained": false
+      },
+      {
+        "id": "bill-06",
+        "group_id": "billing_discrepancy:amount-mismatch",
+        "expected": "billing_discrepancy",
+        "predicted": "__abstain__",
+        "similarity": 0.16357673530968347,
+        "abstained": true
+      },
+      {
+        "id": "refund-04",
+        "group_id": "refund_review:status",
+        "expected": "refund_review",
+        "predicted": "refund_review",
+        "similarity": 0.3072753983455709,
+        "abstained": false
+      },
+      {
+        "id": "pay-01",
+        "group_id": "payment_failure:declined",
+        "expected": "payment_failure",
+        "predicted": "payment_failure",
+        "similarity": 0.3179826198147304,
+        "abstained": false
+      },
+      {
+        "id": "pay-04",
+        "group_id": "payment_failure:declined",
+        "expected": "payment_failure",
+        "predicted": "billing_discrepancy",
+        "similarity": 0.25994379876875734,
+        "abstained": false
+      },
+      {
+        "id": "pay-06",
+        "group_id": "payment_failure:declined",
+        "expected": "payment_failure",
+        "predicted": "payment_failure",
+        "similarity": 0.5060737683912504,
+        "abstained": false
+      },
+      {
+        "id": "vpn-03",
+        "group_id": "vpn_connectivity:drops",
+        "expected": "vpn_connectivity",
+        "predicted": "vpn_connectivity",
+        "similarity": 0.4013166758554658,
+        "abstained": false
+      },
+      {
+        "id": "vpn-07",
+        "group_id": "vpn_connectivity:drops",
+        "expected": "vpn_connectivity",
+        "predicted": "vpn_connectivity",
+        "similarity": 0.4636839851231809,
+        "abstained": false
+      },
+      {
+        "id": "net-02",
+        "group_id": "network_connectivity:no-connectivity",
+        "expected": "network_connectivity",
+        "predicted": "network_connectivity",
+        "similarity": 0.41190666867953696,
+        "abstained": false
+      },
+      {
+        "id": "install-01",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.3993251183505892,
+        "abstained": false
+      },
+      {
+        "id": "install-02",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.2971585592165107,
+        "abstained": false
+      },
+      {
+        "id": "install-03",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "__abstain__",
+        "similarity": 0.24342427559705815,
+        "abstained": true
+      },
+      {
+        "id": "install-04",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.2544409846719734,
+        "abstained": false
+      },
+      {
+        "id": "install-06",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.3255293783094664,
+        "abstained": false
+      },
+      {
+        "id": "install-07",
+        "group_id": "software_installation:installer-error",
+        "expected": "software_installation",
+        "predicted": "software_installation",
+        "similarity": 0.4424743605074038,
+        "abstained": false
+      },
+      {
+        "id": "hardware-03",
+        "group_id": "hardware_issue:keyboard",
+        "expected": "hardware_issue",
+        "predicted": "__abstain__",
+        "similarity": 0.24429499747478908,
+        "abstained": true
+      },
+      {
+        "id": "mail-01",
+        "group_id": "email_issue:outgoing",
+        "expected": "email_issue",
+        "predicted": "email_issue",
+        "similarity": 0.3549035128316903,
+        "abstained": false
+      },
+      {
+        "id": "mail-04",
+        "group_id": "email_issue:outgoing",
+        "expected": "email_issue",
+        "predicted": "email_issue",
+        "similarity": 0.34328648657807626,
+        "abstained": false
+      },
+      {
+        "id": "mail-06",
+        "group_id": "email_issue:outgoing",
+        "expected": "email_issue",
+        "predicted": "email_issue",
+        "similarity": 0.34959898303270265,
+        "abstained": false
+      },
+      {
+        "id": "config-01",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.307686189474439,
+        "abstained": false
+      },
+      {
+        "id": "config-02",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.31975128107652145,
+        "abstained": false
+      },
+      {
+        "id": "config-05",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.2908357190188917,
+        "abstained": false
+      },
+      {
+        "id": "config-06",
+        "group_id": "account_configuration:contact",
+        "expected": "account_configuration",
+        "predicted": "account_configuration",
+        "similarity": 0.27301315988311464,
+        "abstained": false
+      }
+    ],
+    "top_1_accuracy": 0.7878787878787878,
+    "top_3_accuracy": 0.8787878787878788,
+    "mean_reciprocal_rank_at_3": 0.8333333333333334,
+    "coverage": 0.8787878787878788,
+    "abstention_rate": 0.12121212121212122,
+    "unrelated_examples": 6,
+    "unrelated_accepted": 0
+  },
+  "duplicate_audit": {
+    "method": "stateless char_wb hashing cosine (3,5)",
+    "near_threshold": 0.8,
+    "exact_duplicates": [],
+    "near_duplicates": [
+      {
+        "left": "config-01",
+        "right": "config-06",
+        "similarity": 0.8214799971933837,
+        "same_group": true,
+        "cross_partition": false
+      },
+      {
+        "left": "config-03",
+        "right": "config-07",
+        "similarity": 0.8451228474465149,
+        "same_group": true,
+        "cross_partition": false
+      }
+    ]
+  }
+}

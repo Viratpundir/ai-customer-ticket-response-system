@@ -10,8 +10,12 @@ from app.schemas.rag import (
     RAGAbstentionReason,
     RAGRunStatus,
     TicketRAGEvidenceExcerpt,
+    RAGExecutionMode,
+    TicketRAGRetrievedSource,
 )
-from app.schemas.rag_orchestrator import SourceIdentifier, TicketRAGSourceAttribution
+from app.schemas.rag_orchestrator import (
+    RAGComponentDraft, RAGRequestCoverage, SourceIdentifier, TicketRAGSourceAttribution,
+)
 from app.schemas.dynamic_field import FieldName
 
 
@@ -49,6 +53,14 @@ class TicketRAGRunPublicRead(BaseModel):
 
 
 class TicketRAGGenerationResponse(BaseModel):
+    request_coverage: list[RAGRequestCoverage] = Field(default_factory=list)
+    component_drafts: list[RAGComponentDraft] = Field(default_factory=list)
+    original_generated_response: str | None = None
+    coverage_assessment_called: bool | None = None
+    execution_mode: RAGExecutionMode = Field(default_factory=RAGExecutionMode)
+    generation_called: bool | None = None
+    citation_validation_status: Literal["validated", "not_generated", "unrecorded"] = "unrecorded"
+    excluded_evidence: list[TicketRAGRetrievedSource] = Field(default_factory=list)
     rag_run: TicketRAGRunPublicRead
     generated_response: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=10000)

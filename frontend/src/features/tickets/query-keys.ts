@@ -10,6 +10,7 @@ export const ticketQueryKeys = {
   mutations: (ticketId: number) => ["tickets", "mutations", ticketId] as const,
   ragHistory: (ticketId: number) => ["tickets", "rag-history", ticketId] as const,
   solutionPrediction: (ticketId: number) => ["tickets", "solution-prediction", ticketId] as const,
+  solutionPredictionAttempt: (ticketId: number) => ["tickets", "solution-prediction-attempt", ticketId] as const,
   fieldValues: (ticketId: number) => ["tickets", "fields", ticketId] as const,
 };
 

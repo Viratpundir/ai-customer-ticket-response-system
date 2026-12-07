@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { notifyApiError } from "@/hooks/use-api-error";
 import { createTicket } from "@/services/tickets";
 import { ticketQueryKeys } from "@/features/tickets/query-keys";
+import { startSolutionPrediction } from "@/features/tickets/solution-prediction";
 import type {
   DynamicField,
   DynamicScalar,
@@ -238,10 +239,11 @@ export function TicketCreateForm({ fields }: { fields: DynamicField[] }) {
 
   const mutation = useMutation({
     mutationFn: (payload: TicketCreateRequest) => createTicket(payload),
-    onSuccess: async (ticket) => {
+    onSuccess: (ticket) => {
       queryClient.setQueryData(ticketQueryKeys.detail(ticket.id), ticket);
-      await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: ticketQueryKeys.lists() });
       toast.success(`${ticket.ticket_number} created`);
+      startSolutionPrediction(queryClient, ticket, "automatic");
       navigate(`/tickets/${ticket.id}`, { state: { ticket } });
     },
     onError: notifyApiError,

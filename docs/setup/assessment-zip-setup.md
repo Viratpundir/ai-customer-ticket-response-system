@@ -39,6 +39,11 @@ are not a universal OS lock or a hash-verified wheel bundle. The frontend
 lockfile supplies exact npm resolution/integrities. Do not copy virtual
 environments or dependency directories from another machine.
 
+Python 3.12 is required for this documented installation: the pinned NumPy
+2.5.5 and SciPy 1.18.1 distributions require Python >=3.12, and the constrained
+environment was verified on Python 3.12. Do not interpret older backend
+instructions as certification of a Python 3.11 installation.
+
 ## 2. Install backend dependencies
 
 Open PowerShell **in the extracted project root**. Use explicit virtualenv
@@ -80,14 +85,24 @@ if (Test-Path .\data\tickets.db) { throw "Database already exists. Use a fresh e
 if ($LASTEXITCODE -ne 0) { throw "Database initialization failed." }
 .\.venv\Scripts\python.exe -m scripts.evaluate_solution_model
 if ($LASTEXITCODE -ne 0) { throw "Solution evaluation failed." }
+.\.venv\Scripts\python.exe -m scripts.train_solution_model --legacy-v1
+if ($LASTEXITCODE -ne 0) { throw "Legacy v1 reproduction failed." }
 .\.venv\Scripts\python.exe -m scripts.train_solution_model
 if ($LASTEXITCODE -ne 0) { throw "Solution training failed." }
 ```
 
-Training uses the included 84-example synthetic dataset and creates
-`backend\models\solution_predictor\v1.json`. It refuses to overwrite an existing
+The explicit `--legacy-v1` command reproduces the retained original all-84
+artifact at `backend\models\solution_predictor\v1.json` for the default app.
+It is a legacy reproduction, not an independent evaluation.
+The ordinary command uses the 150-example synthetic corpus, fits only its 117 training rows
+and creates `backend\models\solution_predictor\v2.json`, preserving 33 evaluation
+rows outside fitting. It refuses to overwrite an existing
 artifact. This TF-IDF word/character nearest-neighbor solution model is separate
 from MiniLM and Ollama. Reuse the constrained scikit-learn version to load it.
+The application's default still selects `v1.json`; **keep that selection**.
+The v2 candidate is not promoted. Its lower grouped holdout accuracy is
+documented in the [ML evaluation](../architecture/ml-pipeline.md); it is not
+automatically promoted.
 No training artifact or pre-populated database belongs in the email ZIP.
 
 For upgrading an existing database, follow the separate
@@ -240,20 +255,33 @@ or deleting data. Do not run these commands against a genuine knowledge library.
 In the UI:
 
 1. Create a synthetic password-recovery ticket.
-2. Select **Predict ML solution**; review the separate trained-model suggestion.
+2. Observe automatic ML prediction progress and review its separate trained-model suggestion. **Predict ML solution** remains available for manual retries; prediction failure does not undo ticket creation.
 3. Use Knowledge search to inspect ranked candidates.
 4. Select **Generate grounded AI response**. With the intentionally unset live
    threshold, expect `insufficient_evidence`, an investigation draft, no accepted
-   evidence/citations and **no Ollama call**. This is correct safety behavior.
+   evidence/citations and **no Ollama generation call**. Health/model checks
+   are separate and may contact Ollama. This is correct safety behavior.
 5. Edit the final-response field as a human; generation alone must not approve it.
 6. Select review, inspect the current draft and explicitly confirm resolution.
 7. Reopen/reload: the final text persists separately from the original RAG result.
 8. Repeat VPN, duplicate payment, unknown refund eligibility and unrelated cases.
    Never promise a refund/reversal/date without authorized evidence.
 
-Positive, cited Ollama generation is demonstrated in isolated integration tests,
-not by enabling an arbitrary live threshold. Stale content requires renewed
-review. Structural citations do not guarantee factual support.
+Historical positive, cited Ollama generation was verified in isolated integration
+tests, not by enabling an arbitrary live threshold. The Phase 14 read-only check
+confirmed the live threshold is still unset. The separately configured
+[isolated experimental profile](../assessment/demonstration-guide.md#isolated-experimental-profile)
+is now available without changing that default. Multipart review drafts explicitly
+decline unsupported parts and preserve original model text separately. Independent
+component retrieval and verified answer passages cover both-supported expired-link
+guidance without changing the cutoff; review-only flag consistency is application-enforced. Automatic
+post-create ML and durable rule-origin snapshots are implemented. Fresh databases
+include the nullable column; existing databases require the
+[separately approved backup and migration](../../backend/README.md#independent-suggestion-provenance-and-existing-database-upgrade).
+These setup steps never migrate an existing genuine database automatically. See the
+[workflow/provenance contract](../architecture/ticket-prediction-workflow-proposal.md).
+Stale content requires renewed review. Structural citations do not guarantee
+factual support.
 
 ## 10. Tests and evaluation
 

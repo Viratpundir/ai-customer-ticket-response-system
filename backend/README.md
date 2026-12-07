@@ -1,6 +1,6 @@
 # AI Customer Ticket Response System
 
-The system provides a FastAPI backend for customer support tickets, including ticket CRUD and a local, dependency-free ticket intelligence baseline. AI-generated content is stored for staff review and is never sent to customers automatically.
+The system provides a FastAPI backend for customer support tickets, including ticket CRUD and a local rule-based ticket intelligence baseline that does not require a trained model. The complete backend/ML/RAG application requires the declared dependencies and local models. AI-generated content is stored for staff review and is never sent to customers automatically.
 
 For the source-only NTT DATA email submission, use the
 [complete fresh-directory setup](../docs/setup/assessment-zip-setup.md).
@@ -10,7 +10,7 @@ sample ingestion and full local-integration commands. No cloud AI API is needed.
 
 ## Technology Stack
 
-- Python 3.11+
+- Python 3.12 x64 for the documented constrained installation
 - FastAPI and Pydantic v2
 - SQLAlchemy 2.x and SQLite
 - Uvicorn
@@ -279,22 +279,121 @@ Install the declared requirements in the backend virtual environment, then train
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.train_solution_model
+.\.venv\Scripts\python.exe -m scripts.train_solution_model --legacy-v1
 .\.venv\Scripts\python.exe -m scripts.evaluate_solution_model
+.\.venv\Scripts\python.exe -m scripts.evaluate_solution_model --compare-baseline
 ```
 
-Training first evaluates a stratified 80/20 split with seed 42, then fits the deployment artifact on all labeled examples. The JSON artifact defaults to `models/solution_predictor/v1.json`, which is ignored by Git; training refuses to overwrite an existing artifact. Use `--output` to choose a new path and `SOLUTION_MODEL_PATH` to select it in the backend process. Artifacts contain validated vocabulary and TF-IDF weights, not executable pickle data, and require the same scikit-learn version used for training. A missing, corrupt, or incompatible model reports unavailable rather than silently using rules.
+The default v2 dataset preserves the original 84 examples by checksum and adds 66, retaining all 12 classes. Seed-42 scenario grouping freezes 33 original examples for evaluation; only the other 117 fit either TF-IDF vectorizer or the candidate artifact. Duplicate/near-duplicate validation and paired baseline evaluation are described in the [ML pipeline](../docs/architecture/ml-pipeline.md).
 
-The synthetic v1 dataset has 84 labeled examples across 12 solution classes and six unrelated examples. On its current 17-example held-out split, measured top-1 and top-3 class accuracy and MRR@3 were 1.0, coverage was 1.0, and 0 of 6 unrelated examples were accepted at threshold 0.25. These small, closely related synthetic examples do not establish real-world generalization, calibrated confidence, or production suitability. The evaluation command recomputes these numbers; abstained examples count as misses in accuracy and MRR.
+The JSON candidate defaults to `models/solution_predictor/v2.json`, ignored by Git; training refuses to overwrite an existing artifact. The application default remains `v1.json`: keep it active. Fresh installs recreate that retained all-84 artifact using explicit `--legacy-v1`, with the original dataset/cutoff and legacy JSON format; it is not an independent evaluation model. Ordinary training remains grouped and does not promote v2. Use `--output` for a new path. Artifacts contain validated vocabulary and TF-IDF weights, not executable pickle data, and require the same scikit-learn version. A missing, corrupt, or incompatible model reports unavailable rather than silently using rules. Artifact-specific identities are returned by health and retained in immutable prediction runs.
+
+On the identical 33-row scenario holdout at unchanged threshold 0.25, retraining the baseline on 51 original rows gives 81.82% accuracy / 0.7968 macro F1; expanding to 117 training rows gives 78.79% / 0.7837. Abstentions increase from 0 to 4, accepted mistakes decrease from 6 to 3, and both reject all six unrelated examples. The original 100% result on a 17-row row-stratified split is not comparable. The observed decline is documented rather than fixed by tuning the holdout or threshold. These synthetic results do not establish real-world generalization or calibrated confidence; abstentions count as evaluation misses.
 
 | Method and path | Behavior |
 | --- | --- |
 | `GET /api/ml/solution/health` | Report local model availability without exposing its filesystem path |
-| `POST /api/tickets/{ticket_id}/predict-solution` | Explicitly run ML; persist a non-abstained suggestion and prediction provenance |
+| `POST /api/tickets/{ticket_id}/predict-solution` | Explicitly run ML; persist accepted or abstained prediction runs, replacing the active suggestion only on acceptance |
 | `GET /api/tickets/{ticket_id}/solution-prediction` | Read the latest prediction and whether it still matches the ticket and saved suggestion |
 
-After creating a ticket, select **Predict ML solution** in its detail view. The existing **Suggest solution** action remains explicitly rule-based and can replace a saved suggestion; its use supersedes ML provenance. The generated RAG draft remains separate and requires human review. Ticket or suggestion changes during ML inference return `409` instead of overwriting concurrent edits.
+The ticket-creation API commits independently without running ML. After UI creation succeeds, the frontend separately requests prediction using the returned ID. Prediction failure does not fail ticket creation; progress and outcomes appear in the detail view. **Predict ML solution** remains available for explicit retries and API-created tickets; reload does not start inference. **Suggest solution** remains explicitly rule-based. New rule results and the active origin are persisted separately from historical ML output, model version, timestamp and dataset metadata. Legacy null origin stays unknown. The generated RAG draft remains separate and requires human review. Ticket or suggestion changes during accepted ML inference return `409` instead of overwriting concurrent edits.
 
-The new `solution_prediction_runs` table is additive: startup uses SQLAlchemy `create_all` and does not alter existing ticket columns. Back up the database and verify the new version on a copy before upgrading an existing deployment. `create_all` does not migrate an already-existing incompatible table; stop and plan a reviewed migration if one exists. Automated tests use temporary databases and never perform this upgrade on existing data.
+Automatic post-create UI prediction and durable active-source attribution are
+[implemented](../docs/architecture/ticket-prediction-workflow-proposal.md).
+The [RAG mode distinction](../README.md#rag-modes-and-verification-scope)
+separates the unchanged safe default, historical isolated integration evidence
+and the explicitly enabled [isolated experimental profile](../docs/assessment/demonstration-guide.md#isolated-experimental-profile).
+`RAG_DEMO_MODE_ENABLED` defaults to `false`; enabling it also requires
+`RAG_DEMO_PROFILE=synthetic-ten-v1` and independently prepared SQLite, knowledge
+and FAISS storage. `python -m scripts.prepare_rag_demo --directory <new-outside-project-directory>`
+uses SQLite backup and copies existing artifacts without migrating or changing
+the source. It prints process-local settings and the existing Uvicorn command.
+The profile pins the evaluated MiniLM artifact, ten guide contents, 15 chunks,
+384-dimensional embeddings, top-K 5 and a separate `0.622269` cutoff; the
+production threshold setting is never overwritten. Startup refuses missing
+local models or mismatched corpus/index configuration. Corpus contents are
+rechecked before retrieval. Mode/model/corpus, actual invocation, structural
+citation validation and excluded candidates are retained in the existing JSON
+RAG snapshot; historical snapshots without them remain explicitly unrecorded.
+No new schema migration is required. Human approval remains separate.
+
+The cutoff has zero observed irrelevant top-5 hits across the 46-case plain
+and structured-query evaluations, but misses 21/30 and 20/30 answerable cases,
+respectively. It supports only a narrow synthetic demonstration, not production
+coverage or an unseen-query guarantee. Real local password, VPN, failed-payment
+and refund-review demonstrations pass. Explicit demo-mode multipart requests now
+receive independent component queries through the unchanged retrieval gate.
+The local model selects a verbatim answer passage from that component's accepted
+evidence; the application verifies the quote against its cited source before
+separately cited generation. Component drafts must retain the selected answer
+without adding unsupported steps. Unsupported parts receive application-owned
+abstentions. Original validated model texts and their supplied citations
+remain separate from the composed review draft in existing JSON snapshots; no
+schema migration or automatic citation attachment is involved. Human approval
+remains mandatory. Password/refund-date and both-supported reset-email/expired-link
+real cases are covered. Review/investigation or explicit unresolved-outcome wording
+sets an application-owned conservative investigation-flag floor, so a false model
+advisory cannot silently suppress that flag. To reproduce the opt-in
+real-model cases, supply a prepared `LOCAL_RAG_DEMO_SETTINGS` JSON path and set
+`RUN_LOCAL_RAG_DEMO_TESTS=1` before running `tests/test_local_rag_demo.py`.
+
+The historical `solution_prediction_runs` table upgrade was additive. The new
+nullable provenance column below requires an explicit migration of existing
+tickets tables; `create_all` never alters those columns automatically.
+
+### Independent suggestion provenance and existing database upgrade
+
+`tickets.solution_provenance` is one nullable JSON column. Its versioned typed
+snapshot stores the active source/reference and latest rule output, ruleset,
+effective category, input hash and UTC timestamp. ML outputs/model metadata stay
+in their existing runs. Ticket reads additionally resolve `active_ml_prediction`,
+`last_ml_suggestion` and rule input freshness. The existing prediction endpoint
+still returns the latest attempt, including abstentions.
+
+`POST /api/tickets/{id}/active-suggestion` accepts `suggestion` (a saved
+`local_ml` prediction-run ID or `rule_based` result ID) and
+`expected_review_token`. Cross-ticket, abstained, missing, stale-input or
+concurrently changed selections return `409`; malformed requests return `422`.
+Client ticket create/update bodies cannot set provenance or read projections.
+Switches leave human responses untouched and invalidate stale approval even
+when the suggestion text is identical.
+
+Template-response input and final approval context retain separate references,
+text and response hashes. Historical rule-use snapshots survive replacement of
+the latest rule. Approval records the active suggestion at approval, not proof
+that a human used it. A template's derived draft attribution is hidden once a
+different draft replaces it. Existing RAG sources/history remain authoritative
+for RAG drafts; no retrieval, generation or threshold behavior changed.
+
+**Operational gate: the genuine local database has NOT been migrated. Do not
+restart this version against it or run the command below without separate
+migration approval.** Fresh installations create the nullable column directly.
+Startup rejects an existing unmigrated tickets table before any schema creation.
+
+Migration plan after separate approval:
+
+1. Re-identify the configured database and stop all its writers.
+2. Create a new, non-overwriting SQLite `Connection.backup` backup outside the
+   repository. Open it read-only; verify `PRAGMA integrity_check`, record counts,
+   size and hash. Stop if any backup check fails.
+3. Rehearse on a disposable copy. Compare existing rows, columns, indexes and
+   integrity before/after; run the migration twice to prove the second is a no-op.
+4. Only then run from the backend directory with the explicitly reviewed URL:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m scripts.migrate_solution_provenance --database-url $ReviewedDatabaseUrl
+   ```
+
+5. Verify the only addition is nullable `solution_provenance JSON`, existing rows
+   are unchanged with null provenance, and counts/indexes/integrity are intact.
+   Restart and test reads and new synthetic operations only after those checks.
+
+The migration has no backfill, drop, reset or downgrade. SQLite DDL rollback is
+not promised. Disposable tests verify backup recovery into a separate database;
+any genuine recovery/overwrite requires a separately reviewed plan and approval.
+New snapshots preserve the latest rule, not every rule execution. ML history
+remains persisted, but the UI exposes active/latest accepted output rather than
+a complete history browser. List reads perform bounded per-ticket ML lookups.
 
 Priority prediction uses explicit critical, high, and low urgency phrases plus the category as a fallback signal. It also returns a rule-strength heuristic, not a statistically calibrated confidence. When no strong signal is present it predicts `medium`. The existing manually entered priority is preserved unless the prediction endpoint is explicitly called. `urgent` remains accepted for compatibility with existing tickets; the predictor emits `critical` for its highest urgency level.
 

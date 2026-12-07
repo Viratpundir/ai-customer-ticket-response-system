@@ -35,6 +35,8 @@ from app.services.rag_orchestrator import (
     TicketRAGOrchestrationError,
     orchestrate_ticket_rag,
 )
+from app.services.rag_request_coverage import request_components
+from app.services.rag_prompt import RAGPromptTooLargeError
 from app.services.ticket_retrieval import (
     TicketRetrievalEmbeddingError,
     TicketRetrievalIndexUnavailableError,
@@ -213,13 +215,14 @@ def make_retrieval(
     )
 
 
-def mock_retrieval(monkeypatch, result: TicketRAGRetrievalRead):
+def mock_retrieval(monkeypatch, result: TicketRAGRetrievalRead, *, component_results=None):
     captured: dict[str, object] = {}
+    pending = iter([result, *(component_results or [])])
 
     def retrieve(session, query, provider, settings, **kwargs):
         captured["query"] = query
         captured["provider"] = provider
-        return result
+        return next(pending, result)
 
     monkeypatch.setattr("app.services.rag_orchestrator.retrieve_ticket_knowledge", retrieve)
     return captured
@@ -236,6 +239,372 @@ def execute(session, ticket_id: int, settings: Settings, ollama: FakeOllamaClien
             **kwargs,
         )
     )
+
+
+def test_demo_snapshot_labels_mode_and_excludes_unverified_ml_from_query(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", True)
+    monkeypatch.setattr(settings, "rag_demo_profile", "synthetic-ten-v1")
+    with factory() as session:
+        ticket = create_ticket(session)
+        rows = create_sources(session, [
+            "The approved VPN procedure is to reopen the client.",
+            "An irrelevant payment guide must not support this response.",
+        ])
+        retrieval = make_retrieval(rows[:1])
+        retrieval.raw_candidates = make_retrieval(rows).results
+        capture = mock_retrieval(monkeypatch, retrieval)
+        result = execute(session, ticket.id, settings, FakeOllamaClient())
+        assert result.execution_mode.mode == "synthetic_demo"
+        assert result.generation_called is True
+        assert result.citation_validation_status == "validated"
+        assert ticket.predicted_solution not in capture["query"]
+        run = session.get(TicketRAGRun, result.run_id)
+        assert run.result_snapshot["execution_mode"]["profile"] == "synthetic-ten-v1"
+        assert result.excluded_evidence[0].chunk_id == rows[1][1].id
+        assert run.result_snapshot["excluded_evidence"][0]["chunk_id"] == rows[1][1].id
+        assert ticket.final_response == "Already approved final response"
+        assert settings.rag_retrieval_min_similarity == 0.5
+
+
+@pytest.mark.parametrize("references", [["S99"], ["S2"], ["S1", "S1"], [], ["[S1]"]])
+def test_demo_rejects_all_invalid_citation_forms(orchestrator_env, monkeypatch, references):
+    factory, settings = orchestrator_env
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", True)
+    monkeypatch.setattr(settings, "rag_demo_profile", "synthetic-ten-v1")
+    ollama = FakeOllamaClient(response=json.dumps({
+        "customer_response": "Restart the approved VPN client.",
+        "source_references": references,
+        "human_investigation_recommended": False,
+        "insufficient_evidence": False,
+    }))
+    with factory() as session:
+        ticket = create_ticket(session)
+        text = "The approved VPN procedure is to reopen the client."
+        rows = create_sources(session, [text, text] if references == ["S2"] else [text])
+        mock_retrieval(monkeypatch, make_retrieval(rows))
+        with pytest.raises(TicketRAGOrchestrationError):
+            execute(session, ticket.id, settings, ollama)
+        session.refresh(ticket)
+        assert ticket.generated_response == "Previously generated draft"
+        assert ticket.final_response == "Already approved final response"
+
+
+def test_demo_unrelated_query_ignores_misleading_ml_and_never_generates(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", True)
+    monkeypatch.setattr(settings, "rag_demo_profile", "synthetic-ten-v1")
+    ollama = FakeOllamaClient()
+    with factory() as session:
+        ticket = create_ticket(session)
+        ticket.subject = "How do I grow tomatoes?"
+        ticket.description = "I need gardening advice."
+        ticket.predicted_solution = "Use the official password recovery option."
+        session.commit()
+        capture = mock_retrieval(monkeypatch, make_retrieval(
+            [], assessment="no_indexed_knowledge", relevance_assessed=False,
+            similarity_threshold_met=None,
+        ))
+        result = execute(session, ticket.id, settings, ollama)
+        assert "password" not in capture["query"]
+        assert ollama.prompts == []
+        assert result.generation_called is False
+        assert result.status == "insufficient_evidence"
+        assert result.source_references == []
+
+
+def _multipart_ticket(session, settings, monkeypatch):
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", True)
+    ticket = create_ticket(session)
+    ticket.subject = "Password recovery"
+    ticket.description = "How do I reset my password? Also confirm my refund arrival date."
+    session.commit()
+    return ticket
+
+
+def _coverage(*rows):
+    return json.dumps({"requests": [
+        {"request_id": request_id, "status": status, "source_references": references}
+        for request_id, status, references in rows
+    ]})
+
+
+def _component_answer(text, references, insufficient=False):
+    return json.dumps({
+        "customer_response": text, "source_references": references,
+        "human_investigation_recommended": True, "insufficient_evidence": insufficient,
+    })
+
+
+def _component_evidence(text="", references=()):
+    return json.dumps({"supporting_quote": text, "source_references": list(references)})
+
+
+def _no_component_evidence():
+    return make_retrieval(
+        [], assessment="no_indexed_knowledge", relevance_assessed=False, similarity_threshold_met=None,
+    )
+
+
+def test_multipart_partial_preserves_original_and_explicitly_abstains(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    original = "Open the official sign-in page and select Forgot password."
+    ollama = FakeOllamaClient(responses=[
+        _component_evidence(original, ["S1"]),
+        _component_answer(original, ["S1"]),
+    ])
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        rows = create_sources(session, [original])
+        retrieval = make_retrieval(rows)
+        mock_retrieval(monkeypatch, retrieval, component_results=[retrieval, _no_component_evidence()])
+        result = execute(session, ticket.id, settings, ollama)
+        run = session.get(TicketRAGRun, result.run_id)
+        assert result.original_generated_response == original
+        assert result.component_drafts[0].generated_response == original
+        assert original in result.generated_response
+        assert "refund arrival date" in result.generated_response
+        assert "cannot confirm" in result.generated_response
+        assert result.request_coverage[1].source_references == []
+        assert result.source_references == ["S1"]
+        assert result.status == "completed" and not result.retrieval_sufficient
+        assert result.human_investigation_recommended
+        assert run.result_snapshot["original_generated_response"] == original
+        assert run.result_snapshot["generated_response"] == result.generated_response
+        assert run.result_snapshot["accepted_evidence"] == [part.model_dump() for part in result.accepted_evidence]
+        assert ticket.final_response == "Already approved final response"
+        assert "refund arrival date" not in ollama.prompts[-1]
+
+
+@pytest.mark.parametrize("model_flag", [False, True])
+@pytest.mark.parametrize("text", [
+    "We cannot confirm approval or a processing date until the eligibility review is complete.",
+    "Your request needs review before an eligibility decision.",
+    "Please provide the order reference so support can investigate.",
+])
+def test_review_only_draft_cannot_disable_investigation_in_snapshot(
+    orchestrator_env, monkeypatch, model_flag, text,
+):
+    factory, settings = orchestrator_env
+    ollama = FakeOllamaClient(response=json.dumps({
+        "customer_response": text, "source_references": ["S1"],
+        "human_investigation_recommended": model_flag, "insufficient_evidence": False,
+    }))
+    with factory() as session:
+        ticket = create_ticket(session)
+        mock_retrieval(monkeypatch, make_retrieval(create_sources(session, ["Refund eligibility requires review."])))
+        result = execute(session, ticket.id, settings, ollama)
+        assert result.human_investigation_recommended is True
+        run = session.get(TicketRAGRun, result.run_id)
+        assert run.human_investigation_recommended is True
+        assert run.result_snapshot["human_investigation_recommended"] is True
+        with factory() as reloaded:
+            persisted = reloaded.get(TicketRAGRun, result.run_id)
+            assert persisted.human_investigation_recommended is True
+            assert persisted.result_snapshot["human_investigation_recommended"] is True
+        assert result.generated_response == text
+        assert result.source_references == ["S1"]
+        assert ticket.final_response == "Already approved final response"
+        assert len(ollama.prompts) == 1
+
+
+def test_multipart_both_supported_receive_independent_cited_drafts(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    ollama = FakeOllamaClient(responses=[
+        _component_evidence("Select Forgot password on the official sign-in page.", ["S1"]),
+        _component_answer("Select Forgot password on the official sign-in page.", ["S1"]),
+        _component_evidence("Request a new reset link if the old link has expired.", ["S2"]),
+        _component_answer("Request a new reset link if the old link has expired.", ["S2"]),
+    ])
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        ticket.description = "How do I reset my password? What if the reset link expired?"
+        rows = create_sources(session, [
+            "Select Forgot password on the official sign-in page.",
+            "Request a new reset link if the old link has expired.",
+        ])
+        mock_retrieval(monkeypatch, make_retrieval(rows), component_results=[
+            make_retrieval(rows[:1]), make_retrieval(rows[1:]),
+        ])
+        result = execute(session, ticket.id, settings, ollama)
+        assert [part.status for part in result.request_coverage] == ["supported", "supported"]
+        assert len(result.component_drafts) == 2
+        assert result.source_references == ["S1", "S2"]
+        assert result.retrieval_sufficient
+        assert "Select Forgot password" in result.generated_response
+        assert "Request a new reset link" in result.generated_response
+        assert "Unsupported request" not in result.generated_response
+        assert len(ollama.prompts) == 4
+        assert "expired" not in json.loads(ollama.prompts[0])["question"]
+        assert result.request_coverage[1].retrieval.evidence_sufficient
+
+
+def test_unsupported_first_component_and_combined_query_cannot_block_supported_second(
+    orchestrator_env, monkeypatch,
+):
+    factory, settings = orchestrator_env
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        ticket.description = "Can you confirm my refund arrival date? How do I reset my password?"
+        rows = create_sources(session, ["Use the official password recovery option."])
+        insufficient = _no_component_evidence()
+        mock_retrieval(monkeypatch, insufficient, component_results=[insufficient, make_retrieval(rows)])
+        ollama = FakeOllamaClient(responses=[
+            _component_evidence("Use the official password recovery option.", ["S1"]),
+            _component_answer("Use the official password recovery option.", ["S1"]),
+        ])
+        result = execute(session, ticket.id, settings, ollama)
+        assert [part.status for part in result.request_coverage] == ["unsupported", "supported"]
+        assert "Use the official password recovery option." in result.generated_response
+        assert "cannot confirm" in result.generated_response
+        assert result.source_references == ["S1"]
+        assert result.status == "completed" and not result.retrieval_sufficient
+        assert result.retrieval_assessment == "partial"
+        assert len(ollama.prompts) == 2
+
+
+def test_component_quote_cannot_borrow_a_different_accepted_sources_text(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        rows = create_sources(session, ["Password recovery instructions.", "A different source's answer."])
+        mock_retrieval(monkeypatch, make_retrieval(rows))
+        ollama = FakeOllamaClient(response=_component_evidence("A different source's answer.", ["S1"]))
+        with pytest.raises(TicketRAGOrchestrationError) as error:
+            execute(session, ticket.id, settings, ollama)
+        assert error.value.error_code == "incomplete_request_coverage"
+        assert ticket.generated_response == "Previously generated draft"
+
+
+def test_cited_component_cannot_add_steps_beyond_its_verified_passage(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        quote = "Request a new reset link."
+        mock_retrieval(monkeypatch, make_retrieval(create_sources(session, [quote])))
+        added_step = _component_answer(f"{quote} Contact an external account vendor.", ["S1"])
+        ollama = FakeOllamaClient(responses=[
+            _component_evidence(quote, ["S1"]), added_step, added_step,
+        ])
+        with pytest.raises(TicketRAGOrchestrationError) as error:
+            execute(session, ticket.id, settings, ollama)
+        assert error.value.error_code == "malformed_model_output"
+        assert len(ollama.prompts) == 3
+        assert ticket.generated_response == "Previously generated draft"
+        assert ticket.final_response == "Already approved final response"
+
+
+@pytest.mark.parametrize("description", [
+    "How do I reset my password and when will my refund arrive?",
+    "How do I reset my password?\nConfirm my refund arrival date.",
+    "How do I reset my password? Also confirm my refund arrival date.",
+])
+def test_explicit_multipart_boundaries_preserve_both_requests(orchestrator_env, monkeypatch, description):
+    _, settings = orchestrator_env
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", True)
+    ticket = Ticket(description=description)
+    parts = request_components(ticket, settings)
+    assert len(parts) == 2
+    assert "password" in parts[0].request_text
+    assert "refund" in parts[1].request_text
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", False)
+    assert request_components(ticket, settings) == []
+
+
+def test_component_boundaries_keep_context_and_reject_excess_requests(orchestrator_env, monkeypatch):
+    _, settings = orchestrator_env
+    monkeypatch.setattr(settings, "rag_demo_mode_enabled", True)
+    assert request_components(Ticket(description="Can I request a refund? I paid yesterday."), settings) == []
+    with pytest.raises(RAGPromptTooLargeError):
+        request_components(Ticket(description="\n".join(f"Request {i}" for i in range(9))), settings)
+
+
+def test_component_model_abstention_preserves_original_but_not_unsupported_claims(orchestrator_env, monkeypatch):
+    factory, settings = orchestrator_env
+    original = "I cannot confirm this outcome from the available information."
+    ollama = FakeOllamaClient(responses=[
+        _component_evidence("Password recovery instructions.", ["S1"]),
+        _component_answer(original, [], insufficient=True),
+    ])
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        retrieval = make_retrieval(create_sources(session, ["Password recovery instructions."]))
+        mock_retrieval(monkeypatch, retrieval, component_results=[retrieval, _no_component_evidence()])
+        result = execute(session, ticket.id, settings, ollama)
+        assert result.status == "insufficient_evidence"
+        assert all(part.status == "unsupported" for part in result.request_coverage)
+        assert result.original_generated_response == original
+        assert result.source_references == []
+        assert result.generated_response.count("Unsupported request") == 2
+        assert ticket.final_response == "Already approved final response"
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_multipart_without_supported_components_abstains_each_part(orchestrator_env, monkeypatch, eligible):
+    factory, settings = orchestrator_env
+    ollama = FakeOllamaClient(responses=[
+        _component_evidence(), _component_evidence(),
+    ])
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        rows = create_sources(session, ["Only unrelated VPN checks are available."]) if eligible else []
+        retrieval = make_retrieval(rows) if eligible else make_retrieval(
+            [], assessment="no_indexed_knowledge", relevance_assessed=False, similarity_threshold_met=None,
+        )
+        mock_retrieval(monkeypatch, retrieval)
+        result = execute(session, ticket.id, settings, ollama)
+        assert result.status == "insufficient_evidence"
+        assert result.generated_response.count("Unsupported request") == 2
+        assert result.source_references == []
+        assert result.accepted_evidence == []
+        assert result.original_generated_response is None
+        assert result.generation_called is False
+        assert len(ollama.prompts) == (2 if eligible else 0)
+
+
+@pytest.mark.parametrize("plan", [
+    _coverage(("R1", "supported", ["S1"])),
+    _coverage(("R1", "supported", ["S1"]), ("R1", "unsupported", [])),
+    _coverage(("R1", "supported", ["S99"]), ("R2", "unsupported", [])),
+    _coverage(("R1", "supported", []), ("R2", "unsupported", [])),
+    _coverage(("R1", "supported", ["S1"]), ("R2", "unsupported", ["S1"])),
+    _coverage(("R1", "supported", ["S1"]), ("R3", "unsupported", [])),
+    _component_evidence("Fabricated passage.", ["S1"]),
+    _component_evidence("Password recovery instructions.", ["S99"]),
+    _component_evidence("", ["S1"]),
+    _component_evidence("Password recovery instructions.", []),
+    _component_evidence("Password recovery instructions.", ["S1", "S1"]),
+])
+def test_incomplete_or_invalid_component_assessment_fails_closed(orchestrator_env, monkeypatch, plan):
+    factory, settings = orchestrator_env
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        mock_retrieval(monkeypatch, make_retrieval(create_sources(session, ["Password recovery instructions."])))
+        with pytest.raises(TicketRAGOrchestrationError) as error:
+            execute(session, ticket.id, settings, FakeOllamaClient(response=plan))
+        assert error.value.error_code == "incomplete_request_coverage"
+        session.refresh(ticket)
+        assert ticket.generated_response == "Previously generated draft"
+        assert ticket.final_response == "Already approved final response"
+
+
+@pytest.mark.parametrize("references", [[], ["S99"], ["S2"]])
+def test_supported_component_still_requires_valid_model_citations(orchestrator_env, monkeypatch, references):
+    factory, settings = orchestrator_env
+    bad = _component_answer("Select Forgot password on the sign-in page.", references)
+    ollama = FakeOllamaClient(responses=[
+        _component_evidence("Password recovery instructions.", ["S1"]), bad, bad,
+    ])
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        mock_retrieval(monkeypatch, make_retrieval(create_sources(session, [
+            "Password recovery instructions.", "Other accepted troubleshooting information.",
+        ])))
+        with pytest.raises(TicketRAGOrchestrationError) as error:
+            execute(session, ticket.id, settings, ollama)
+        assert error.value.error_code in {"missing_required_citations", "invalid_citations"}
+        session.refresh(ticket)
+        assert ticket.generated_response == "Previously generated draft"
 
 
 def test_successful_orchestration_persists_draft_sources_and_durations(

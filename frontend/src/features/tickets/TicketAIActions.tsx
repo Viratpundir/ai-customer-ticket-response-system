@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   Bot,
@@ -17,15 +17,15 @@ import {
   classifyTicket,
   getMLSolutionPrediction,
   generateTicketSolution,
-  predictMLSolution,
   predictTicketPriority,
 } from "@/services/tickets";
 import { ticketQueryKeys } from "@/features/tickets/query-keys";
 import { mergeTicketIntoCache, refreshTicketInCache } from "@/features/tickets/ticket-cache";
+import { refreshSolutionPrediction, startSolutionPrediction, useSolutionPredictionAttempt } from "@/features/tickets/solution-prediction";
 import { TicketRagResponsePanel } from "@/features/tickets/TicketRagResponsePanel";
+import { TicketSuggestionProvenance } from "@/features/tickets/TicketSuggestionProvenance";
 import type {
   CategoryPrediction,
-  MLSolutionPrediction,
   PriorityPrediction,
   SolutionSuggestion,
   Ticket,
@@ -47,6 +47,7 @@ function AIWorkspaceSection({
   error,
   success,
   resultDetail,
+  status,
 }: {
   icon: typeof Sparkles;
   label: string;
@@ -59,6 +60,7 @@ function AIWorkspaceSection({
   error?: Error | null;
   success?: boolean;
   resultDetail?: string;
+  status?: string;
 }) {
   return (
     <section aria-label={label} className="p-5 sm:px-6">
@@ -68,6 +70,7 @@ function AIWorkspaceSection({
           <h3 className="text-sm font-semibold">{label}</h3>
           <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{value}</p>
           <p className="mt-2 text-xs leading-5 text-muted-foreground">{note}</p>
+          {status && <p className="mt-2 text-xs font-medium" role="status">{status}</p>}
           {resultDetail && (
             <p className="mt-2 text-xs font-medium text-success">{resultDetail}</p>
           )}
@@ -110,6 +113,9 @@ export function TicketAIActions({
   const [solutionResult, setSolutionResult] = useState<SolutionSuggestion | null>(null);
   const [solutionMayHaveReclassified, setSolutionMayHaveReclassified] = useState(false);
   const [ragPending, setRagPending] = useState(false);
+  const attempt = useSolutionPredictionAttempt(ticket.id);
+  const pendingTicketMutations = useIsMutating({ mutationKey: ticketQueryKeys.mutations(ticket.id) });
+  const [refreshPending, setRefreshPending] = useState(false);
   const mlPredictionQuery = useQuery({
     queryKey: ticketQueryKeys.solutionPrediction(ticket.id),
     queryFn: ({ signal }) => getMLSolutionPrediction(ticket.id, signal),
@@ -129,6 +135,13 @@ export function TicketAIActions({
     void queryClient.invalidateQueries({ queryKey: ticketQueryKeys.solutionPrediction(ticket.id) });
   }, [queryClient, ticket.id, ticket.subject, ticket.description, ticket.predicted_solution]);
 
+  useEffect(() => {
+    if (attempt?.result && !attempt.result.abstained) {
+      setSolutionResult(null);
+      setSolutionMayHaveReclassified(false);
+    }
+  }, [attempt?.result]);
+
   const syncPersistedField = async (patch: Partial<Ticket>) => {
     const updatedTicket = mergeTicketIntoCache(queryClient, ticket, patch);
     onTicketUpdated(updatedTicket);
@@ -138,6 +151,7 @@ export function TicketAIActions({
       toast.error(`The operation was saved, but the latest ticket could not be refreshed: ${error instanceof Error ? error.message : "Refresh failed."}`);
     }
     await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.lists() });
+    await queryClient.invalidateQueries({ queryKey: ticketQueryKeys.solutionPrediction(ticket.id) });
     return updatedTicket;
   };
 
@@ -175,29 +189,37 @@ export function TicketAIActions({
     onError: notifyApiError,
   });
 
-  const mlSolution = useMutation<MLSolutionPrediction, Error, void>({
-    mutationKey: ticketQueryKeys.mutations(ticket.id),
-    mutationFn: () => predictMLSolution(ticket.id),
-    onSuccess: async (result) => {
-      queryClient.setQueryData(ticketQueryKeys.solutionPrediction(ticket.id), result);
-      if (!result.abstained && result.predicted_solution) {
-        setSolutionResult(null);
-        setSolutionMayHaveReclassified(false);
-        await syncPersistedField({ predicted_solution: result.predicted_solution });
-        toast.success("Local ML suggestion saved");
-      } else {
-        toast.info("The local model abstained; the saved suggestion was not changed.");
-      }
-    },
-    onError: notifyApiError,
-  });
-
-  const otherOperationPending = classification.isPending || priority.isPending || solution.isPending || mlSolution.isPending;
+  const mlPending = attempt?.phase === "pending" || attempt?.phase === "running";
+  const otherOperationPending = pendingTicketMutations > 0 || refreshPending;
   const anyOperationPending = otherOperationPending || ragPending;
   const categoryValue = classificationResult?.predicted_category ?? ticket.category;
   const priorityValue = priorityResult?.predicted_priority ?? ticket.priority;
-  const solutionValue = solutionResult?.predicted_solution ?? ticket.predicted_solution;
-  const mlPrediction = mlPredictionQuery.data;
+  const mlPrediction = attempt?.refreshError && attempt.result
+    ? attempt.result
+    : mlPredictionQuery.data ?? attempt?.result;
+  const activeML = ticket.solution_provenance ? ticket.active_ml_prediction : mlPrediction;
+  const currentML = !attempt?.refreshError && activeML?.is_current_suggestion &&
+    activeML.matches_current_input && activeML.predicted_solution === ticket.predicted_solution;
+  const origin = ticket.solution_provenance?.active.source;
+  const solutionValue = ticket.solution_provenance || currentML ? ticket.predicted_solution : solutionResult?.predicted_solution ?? ticket.predicted_solution;
+  const predictionStatus = attempt ? {
+    pending: "Prediction pending.",
+    running: "Prediction running.",
+    successful: "Prediction successful.",
+    abstained: "Prediction abstained.",
+    failed: attempt.trigger === "automatic" ? "Prediction failed. The ticket was created successfully." : "Prediction failed.",
+  }[attempt.phase] : mlPrediction ? mlPrediction.abstained ? "Prediction abstained." : "Prediction successful (saved)." : undefined;
+
+  const refreshPrediction = async () => {
+    setRefreshPending(true);
+    try {
+      await refreshSolutionPrediction(queryClient, ticket.id);
+    } catch (error) {
+      notifyApiError(error);
+    } finally {
+      setRefreshPending(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -250,27 +272,41 @@ export function TicketAIActions({
             disabled={anyOperationPending}
             icon={Lightbulb}
             label="Local ML solution"
-            note={mlPrediction?.abstained
+            note={attempt?.refreshError
+              ? `The operation result is shown, but current ticket state is not confirmed: ${attempt.refreshError.message}`
+              : mlPrediction?.abstained
               ? "The model abstained; the previously saved suggestion was not changed."
               : mlPrediction && !mlPrediction.is_current_suggestion
                 ? "This earlier prediction no longer matches the current ticket or saved suggestion."
                 : "Synthetic training data; review the suggestion before use. Similarity is not accuracy or confidence."}
-            onAction={() => mlSolution.mutate()}
-            pending={mlSolution.isPending}
-            error={mlSolution.error ?? mlPredictionQuery.error}
+            onAction={() => startSolutionPrediction(queryClient, ticket, "manual")}
+            pending={mlPending}
+            error={attempt?.error ?? mlPredictionQuery.error}
+            status={predictionStatus}
             resultDetail={mlPrediction
-              ? `${mlPrediction.model_name} v${mlPrediction.model_version} · similarity ${mlPrediction.similarity.toFixed(3)} · threshold ${mlPrediction.similarity_threshold.toFixed(3)}`
+              ? `${mlPrediction.model_name} v${mlPrediction.model_version} · ${mlPrediction.prediction_method} · dataset ${mlPrediction.dataset_version} · predicted ${mlPrediction.created_at} · similarity ${mlPrediction.similarity.toFixed(3)} · threshold ${mlPrediction.similarity_threshold.toFixed(3)}`
               : undefined}
             value={mlPredictionQuery.isPending ? "Loading prediction..." : mlPrediction?.abstained ? "Model abstained" : mlPrediction?.predicted_solution ?? "No ML prediction"}
           />
+          {attempt?.refreshError && (
+            <div className="p-5 sm:px-6">
+              <Button disabled={anyOperationPending} onClick={() => void refreshPrediction()} size="sm" variant="outline">
+                {refreshPending ? "Refreshing prediction state..." : "Refresh prediction state"}
+              </Button>
+            </div>
+          )}
           <AIWorkspaceSection
             actionLabel="Suggest solution"
             disabled={anyOperationPending}
             icon={Lightbulb}
-            label={solutionResult ? "Rule-based suggested solution" : "Saved suggestion"}
-            note={solutionMayHaveReclassified
+            label={origin === "rule_based" || (!ticket.solution_provenance && solutionResult && !currentML) ? "Rule-based suggested solution" : "Saved suggestion"}
+            note={origin === "rule_based"
+              ? "The saved suggestion has recorded rule-based provenance; review its input freshness below."
+              : origin === "local_ml" && !currentML
+                ? "The saved suggestion has recorded local ML provenance but is not current for this ticket input."
+                : solutionMayHaveReclassified && !currentML
               ? "Saved as a suggestion, not a verified procedure. The backend also recalculates category; review the current ticket before using this suggestion."
-              : mlPrediction?.is_current_suggestion
+              : currentML
                 ? "The current saved suggestion is the local ML prediction shown above; it is not a verified procedure."
                 : "The saved suggestion's origin is not established by the ticket record; it is not a verified procedure."}
             onAction={() => solution.mutate()}
@@ -285,6 +321,7 @@ export function TicketAIActions({
             note="A saved draft is separate from the human-approved final response."
             value={ticket.generated_response ?? "No saved AI draft"}
           />
+          <TicketSuggestionProvenance disabled={anyOperationPending} onTicketUpdated={onTicketUpdated} ticket={ticket} />
         </div>
       </Card>
       <TicketRagResponsePanel

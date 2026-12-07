@@ -26,6 +26,7 @@ const failureMessages: Record<string, string> = {
   ollama_failed: "Local generation failed.",
   ollama_malformed_response: "Local generation returned an invalid response.",
   malformed_model_output: "Generated response did not meet the required format.",
+  incomplete_request_coverage: "Local model could not establish complete request coverage. No draft was saved; retry or review manually.",
   missing_required_citations: "Generated response omitted required source references.",
   invalid_citations: "Generated response contained invalid source references.",
   invalid_context: "Retrieved evidence could not be validated.",

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.services.rag_demo import RAGDemoError, execution_mode, retrieval_threshold
 from app.schemas.vector_search import (
     VectorIndexOperation,
     VectorIndexStatus,
@@ -121,6 +122,8 @@ def text_knowledge_search(
         )
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid search query or result limit.") from error
+    except RAGDemoError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     except (TicketRetrievalEmbeddingCompatibilityError, TicketRetrievalEmbeddingError, TicketRetrievalIndexUnavailableError) as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Local embedding or knowledge index is unavailable or incompatible.") from error
     return TextKnowledgeSearchResponse(
@@ -147,8 +150,10 @@ def text_knowledge_search(
 def text_knowledge_search_configuration(request: Request) -> TextKnowledgeSearchConfiguration:
     settings = request.app.state.settings
     return TextKnowledgeSearchConfiguration(
+        execution_mode=execution_mode(settings),
+        production_similarity_threshold=settings.rag_retrieval_min_similarity,
         max_query_chars=settings.ticket_retrieval_query_max_chars,
         default_top_k=settings.rag_retrieval_default_top_k,
         max_top_k=settings.rag_retrieval_max_top_k,
-        similarity_threshold=settings.rag_retrieval_min_similarity,
+        similarity_threshold=retrieval_threshold(settings),
     )
