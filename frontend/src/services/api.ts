@@ -8,13 +8,20 @@ export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
   readonly code?: string;
+  readonly originalErrorCode?: string;
+  readonly auditPersisted?: boolean;
 
-  constructor(message: string, status: number, detail: unknown, code?: string) {
+  constructor(
+    message: string, status: number, detail: unknown, code?: string,
+    originalErrorCode?: string, auditPersisted?: boolean,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
     this.code = code;
+    this.originalErrorCode = originalErrorCode;
+    this.auditPersisted = auditPersisted;
   }
 }
 
@@ -46,10 +53,18 @@ function errorMessage(detail: unknown, fallback: string): string {
 async function readError(response: Response): Promise<ApiError> {
   let detail: unknown;
   let code: string | undefined;
+  let originalErrorCode: string | undefined;
+  let auditPersisted: boolean | undefined;
   try {
     const payload: unknown = await response.json();
     if (typeof payload === "object" && payload !== null && "error_code" in payload && typeof payload.error_code === "string") {
       code = payload.error_code;
+    }
+    if (typeof payload === "object" && payload !== null && "original_error_code" in payload && typeof payload.original_error_code === "string") {
+      originalErrorCode = payload.original_error_code;
+    }
+    if (typeof payload === "object" && payload !== null && "audit_persisted" in payload && typeof payload.audit_persisted === "boolean") {
+      auditPersisted = payload.audit_persisted;
     }
     detail =
       typeof payload === "object" && payload !== null && "detail" in payload
@@ -63,6 +78,8 @@ async function readError(response: Response): Promise<ApiError> {
     response.status,
     detail,
     code,
+    originalErrorCode,
+    auditPersisted,
   );
 }
 

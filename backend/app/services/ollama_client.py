@@ -167,11 +167,14 @@ class OllamaClient:
         *,
         system: str | None = None,
         format_json: bool = False,
+        response_schema: dict[str, Any] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         max_output_tokens: int | None = None,
         num_ctx: int | None = None,
     ) -> OllamaGeneration:
+        if response_schema is not None and not format_json:
+            raise ValueError("A response schema requires JSON output.")
         prompt = prompt.strip()
         if not prompt:
             raise ValueError("Prompt must not be empty.")
@@ -226,7 +229,7 @@ class OllamaClient:
             },
         }
         if format_json:
-            payload["format"] = "json"
+            payload["format"] = response_schema if response_schema is not None else "json"
 
         async with self._semaphore:
             started = time.perf_counter()

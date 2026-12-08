@@ -14,7 +14,8 @@ from app.schemas.rag import (
     TicketRAGRetrievedSource,
 )
 from app.schemas.rag_orchestrator import (
-    RAGComponentDraft, RAGRequestCoverage, SourceIdentifier, TicketRAGSourceAttribution,
+    RAGComponentDraft, RAGRequestCoverage, SourceIdentifier,
+    TicketRAGSourceAttribution,
 )
 from app.schemas.dynamic_field import FieldName
 
@@ -52,7 +53,17 @@ class TicketRAGRunPublicRead(BaseModel):
     sources: list[TicketRAGSourceRead] = Field(default_factory=list)
 
 
+class RAGGenerationAttemptPublic(BaseModel):
+    request_id: str | None = Field(default=None, pattern=r"^R[1-8]$")
+    attempt: int = Field(ge=1)
+    validated: bool
+    validation_error: str | None
+
+    model_config = ConfigDict(extra="ignore")
+
+
 class TicketRAGGenerationResponse(BaseModel):
+    generation_attempts: list[RAGGenerationAttemptPublic] = Field(default_factory=list)
     request_coverage: list[RAGRequestCoverage] = Field(default_factory=list)
     component_drafts: list[RAGComponentDraft] = Field(default_factory=list)
     original_generated_response: str | None = None
@@ -74,6 +85,8 @@ class TicketRAGGenerationResponse(BaseModel):
 
 
 class TicketRAGHistoryRun(BaseModel):
+    generation_attempts: list[RAGGenerationAttemptPublic] = Field(default_factory=list)
+    audit_persisted: bool | None = None
     id: int
     status: RAGRunStatus
     error_code: str | None

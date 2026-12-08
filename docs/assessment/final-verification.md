@@ -1,5 +1,54 @@
 # Final assessment verification
 
+## Phase 19.2 narrow corrective candidate
+
+This uncommitted local correction removes raw attempt replies, expected answers
+and allowed-source lists from public generation/history schemas while preserving
+complete internal snapshots. Audit recovery failure now has a distinct HTTP 500
+`audit_persistence_failed` outcome with `audit_persisted: false` and the original
+generation/validation error code separately; earlier review drafts and approved
+responses remain intact. Empty/inconsistent supported-component source mappings
+fail preflight without calling Ollama.
+
+Structured-output compatibility is limited to the tested local Ollama 0.40.21
+installation and llama3.2:3b; no minimum version or unsupported-installation
+compatibility is inferred. Validation and the two-attempt bound remain unchanged.
+The separate Phase 19.2 external report records verification and candidate ZIP
+evidence. Neither earlier ZIP nor the published commit is replaced.
+
+- Focused corrections: **15 passed** (mocked fault injection and source preflight).
+- Complete isolated source backend: **509 passed, zero failures/errors/skips**,
+  with all live opt-ins enabled.
+- Frontend: **192 passed**; TypeScript, ESLint and production build passed.
+- Real demo: password, VPN, payment, refund review, unrelated abstention,
+  partial support and three independent both-supported multipart tickets passed.
+
+## Phase 19.1 local review candidate
+
+The citation-reliability correction is verified locally but **not committed or
+pushed**. The published Phase 19 commit and previous ZIP remain unchanged
+pending approval.
+
+- Complete backend: **496 passed, zero failures/errors/skips**, with all real
+  Ollama opt-ins enabled.
+- Frontend: **190 passed**; TypeScript, ESLint and production build passed.
+- Real password, VPN, payment, refund, unrelated and supported-plus-unsupported
+  cases passed; the both-supported multipart scenario passed on **three
+  independent synthetic tickets**, not a retry-until-green test.
+- Component draft decoding requires the accepted verbatim quote and nonempty
+  component-scoped source references. Original model replies, rejected attempts
+  and bounded correction outcomes persisted in the successful verification runs.
+  Independent review subsequently identified public raw-audit exposure and an
+  unreported audit-loss path; Phase 19.2 addresses those separately above.
+- Citation/quote validation, default mode, both thresholds, active v1 and human
+  approval remain unchanged. Invalid output still fails closed.
+- The external Phase 19.1 report identifies the exact candidate ZIP, source
+  diff, extraction/hash verification and proposed commit for review.
+
+The historical Phase 19 results below are retained for transparency; its
+extracted-copy blocker is resolved in this local candidate, not retroactively
+erased from the published/archive history.
+
 ## Source regression before publication
 
 Phase 19 verifies the combined Phase 14-19 implementation, not the historical

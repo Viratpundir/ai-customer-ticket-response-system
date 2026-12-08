@@ -19,6 +19,16 @@ def public_rag_response(result: TicketRAGOrchestrationRead) -> TicketRAGGenerati
     })
 
 
+def _history_run(run: TicketRAGRun | None) -> TicketRAGHistoryRun | None:
+    if run is None:
+        return None
+    payload = TicketRAGHistoryRun.model_validate(run).model_dump()
+    if run.result_snapshot is not None:
+        payload["generation_attempts"] = run.result_snapshot.get("generation_attempts", [])
+        payload["audit_persisted"] = True if "generation_attempts" in run.result_snapshot else None
+    return TicketRAGHistoryRun.model_validate(payload)
+
+
 def latest_ticket_rag(session: Session, ticket_id: int) -> TicketRAGHistoryRead:
     query = select(TicketRAGRun).where(
         TicketRAGRun.ticket_id == ticket_id
@@ -35,7 +45,7 @@ def latest_ticket_rag(session: Session, ticket_id: int) -> TicketRAGHistoryRead:
             raise ValueError("Persisted RAG snapshot does not match its run.")
         response = public_rag_response(result)
     return TicketRAGHistoryRead(
-        latest_run=TicketRAGHistoryRun.model_validate(latest) if latest else None,
-        latest_draft_run=TicketRAGHistoryRun.model_validate(latest_draft) if latest_draft else None,
+        latest_run=_history_run(latest),
+        latest_draft_run=_history_run(latest_draft),
         response=response,
     )

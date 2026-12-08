@@ -317,6 +317,36 @@ citation validation and excluded candidates are retained in the existing JSON
 RAG snapshot; historical snapshots without them remain explicitly unrecorded.
 No new schema migration is required. Human approval remains separate.
 
+Supported component drafts use Ollama structured JSON output constrained to
+the verified answer passage and a nonempty array of that component's accepted
+source IDs. This does not attach citations server-side: the model must emit
+them, and the existing validators still reject missing, duplicate, fabricated
+or wrong-component references. At most one correction is allowed per draft,
+with a component-specific format correction rather than the general
+clarification-only exception. Empty, duplicate, excluded or inconsistent accepted
+source mappings are rejected before supported-component generation reaches Ollama.
+Structured output was tested only with local **Ollama 0.40.21** and
+**llama3.2:3b**. No minimum compatible version is established; older or unsupported
+installations can reject the schema or produce invalid output, which fails closed
+without a compatibility fallback.
+
+When persistence succeeds, internal `generation_attempts` snapshots retain original
+raw model replies, validation errors, component IDs and allowed sources, including
+failures after retry exhaustion. Unauthenticated generation and history APIs expose
+only request ID, attempt number, validation success and error code, never raw audit
+replies, expected answers or allowed-source lists from attempt records. This is
+redaction, not authentication: existing ticket drafts and knowledge evidence remain
+publicly accessible as before.
+
+A failed run whose audit recovery commits successfully reports `audit_persisted:
+true` with its original error code. If recovery cannot save the audit, HTTP 500
+reports `audit_persistence_failed`, `audit_persisted: false` and the separate
+`original_error_code`; attempts must not be claimed preserved. Previous successful
+review drafts and approved responses remain unchanged. History reports
+`audit_persisted: true` only for snapshots containing attempt records; legacy or
+missing snapshots have unknown (`null`) audit state. An empty list does not
+reconstruct history or prove that no model calls occurred. No migration is needed.
+
 The cutoff has zero observed irrelevant top-5 hits across the 46-case plain
 and structured-query evaluations, but misses 21/30 and 20/30 answerable cases,
 respectively. It supports only a narrow synthetic demonstration, not production

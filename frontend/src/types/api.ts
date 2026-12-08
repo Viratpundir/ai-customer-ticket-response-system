@@ -353,7 +353,15 @@ export interface RAGContextPolicy {
   execution_mode?: RAGExecutionMode;
 }
 
+export interface RAGGenerationAttempt {
+  request_id: string | null;
+  attempt: number;
+  validated: boolean;
+  validation_error: string | null;
+}
+
 export interface TicketRAGGenerationResponse {
+  generation_attempts?: RAGGenerationAttempt[];
   request_coverage?: {
     request_id: string;
     request_text: string;
@@ -390,6 +398,8 @@ export interface TicketRAGGenerationResponse {
 }
 
 export interface TicketRAGHistoryRun {
+  generation_attempts?: RAGGenerationAttempt[];
+  audit_persisted?: boolean | null;
   id: number;
   status: "pending" | "retrieving" | "generating" | "completed" | "insufficient_evidence" | "failed";
   error_code: string | null;

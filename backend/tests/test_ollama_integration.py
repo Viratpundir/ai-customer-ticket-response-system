@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import Iterator
 
@@ -154,6 +155,31 @@ def test_successful_generation(client: TestClient, monkeypatch: pytest.MonkeyPat
     assert response.json()["eval_count"] == 12
     assert response.json()["done"] is True
     assert response.json()["duration_seconds"] >= 0
+
+
+def test_internal_structured_response_schema_reaches_ollama(client, monkeypatch):
+    captured = []
+    schema = {"type": "object", "properties": {"source_references": {
+        "type": "array", "items": {"type": "string", "enum": ["S2"]}, "minItems": 1,
+    }}}
+
+    class StructuredClient(MockAsyncClient):
+        async def get(self, url):
+            return httpx.Response(200, json={"models": [{"name": "llama3.2:3b"}]})
+
+        async def post(self, url, json):
+            captured.append(json)
+            return httpx.Response(200, json={
+                "model": "llama3.2:3b", "done": True,
+                "message": {"content": '{"source_references":["S2"]}'},
+            })
+
+    monkeypatch.setattr(httpx, "AsyncClient", StructuredClient)
+    result = asyncio.run(client.app.state.ollama_client.generate(
+        "Return the supporting source ID.", format_json=True, response_schema=schema,
+    ))
+    assert captured[0]["format"] == schema
+    assert result.response == '{"source_references":["S2"]}'
 
 
 @pytest.mark.parametrize("prompt", ["", "   "])

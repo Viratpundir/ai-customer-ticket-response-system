@@ -1,7 +1,35 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, apiRequest } from "@/services/api";
 import { embedKnowledgeDocument, getKnowledgeDocument, rebuildVectorIndex, syncVectorIndex, uploadKnowledgeDocument } from "@/services/knowledge";
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("API audit failure diagnostics", () => {
+  it("preserves audit loss and its original validation error without reporting success", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      detail: "RAG audit could not be saved.",
+      error_code: "audit_persistence_failed",
+      original_error_code: "missing_required_citations",
+      audit_persisted: false,
+    }), { status: 500 })));
+    await expect(apiRequest("/tickets/1/generate-rag-response", { method: "POST" })).rejects.toMatchObject({
+      name: "ApiError", status: 500, code: "audit_persistence_failed",
+      originalErrorCode: "missing_required_citations", auditPersisted: false,
+    });
+  });
+
+  it("does not coerce malformed audit diagnostics or change legacy errors", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      detail: "Unavailable.", error_code: "ollama_unavailable",
+      original_error_code: 42, audit_persisted: "true",
+    }), { status: 503 })));
+    const request = apiRequest("/tickets/1/generate-rag-response", { method: "POST" });
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    await expect(request).rejects.toMatchObject({
+      status: 503, code: "ollama_unavailable", originalErrorCode: undefined, auditPersisted: undefined,
+    });
+  });
+});
 
 describe("knowledge service", () => {
   it("uploads a file in the backend's multipart field without setting a content type", async () => {

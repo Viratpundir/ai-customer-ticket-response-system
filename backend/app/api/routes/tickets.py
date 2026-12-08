@@ -266,12 +266,21 @@ def _rag_orchestration_http_error(error: TicketRAGOrchestrationError) -> JSONRes
         "prompt_too_large": (status.HTTP_422_UNPROCESSABLE_ENTITY, "Ticket and evidence exceed the supported prompt size."),
         "demo_corpus_mismatch": (status.HTTP_503_SERVICE_UNAVAILABLE, "Demo corpus changed or is unavailable. Reprepare and verify the isolated evaluated corpus."),
         "persistence_failed": (status.HTTP_500_INTERNAL_SERVER_ERROR, "RAG result could not be saved."),
+        "audit_persistence_failed": (
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "RAG audit could not be saved. Generation attempts are not confirmed preserved; the previous draft remains unchanged.",
+        ),
     }
     status_code, detail = error_details.get(
         error.error_code,
         (status.HTTP_500_INTERNAL_SERVER_ERROR, "RAG generation failed."),
     )
-    return JSONResponse(status_code=status_code, content={"detail": detail, "error_code": error.error_code})
+    content: dict[str, object] = {"detail": detail, "error_code": error.error_code}
+    if error.audit_persisted is not None:
+        content["audit_persisted"] = error.audit_persisted
+    if error.original_error_code is not None:
+        content["original_error_code"] = error.original_error_code
+    return JSONResponse(status_code=status_code, content=content)
 
 
 @router.get("/{ticket_id}/rag-response", response_model=TicketRAGHistoryRead)

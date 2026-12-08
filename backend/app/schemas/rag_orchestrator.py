@@ -80,7 +80,18 @@ class RAGComponentDraft(BaseModel):
     source_references: list[SourceIdentifier] = Field(default_factory=list)
 
 
+class RAGGenerationAttempt(BaseModel):
+    request_id: str | None = Field(default=None, pattern=r"^R[1-8]$")
+    attempt: int = Field(ge=1)
+    allowed_source_ids: list[SourceIdentifier] = Field(default_factory=list)
+    expected_answer: str | None = None
+    raw_response: str | None = None
+    validated: bool = False
+    validation_error: str | None = None
+
+
 class TicketRAGOrchestrationRead(BaseModel):
+    generation_attempts: list[RAGGenerationAttempt] = Field(default_factory=list)
     request_coverage: list[RAGRequestCoverage] = Field(default_factory=list)
     component_drafts: list[RAGComponentDraft] = Field(default_factory=list)
     original_generated_response: str | None = None

@@ -22,7 +22,8 @@ from app.models.knowledge_document import KnowledgeDocument
 from app.models.rag import TicketRAGRun, TicketRAGSource
 from app.models.ticket import Ticket
 from app.models.ticket_field_value import TicketFieldValue
-from app.schemas.rag import TicketRAGRetrievedSource, TicketRAGRetrievalRead
+from app.schemas.rag import TicketRAGContextSource, TicketRAGRetrievedSource, TicketRAGRetrievalRead
+from app.schemas.rag_prompt import TicketRAGPromptPackage
 from app.services.document_embeddings import _configuration_fingerprint
 from app.services.ollama_client import (
     OllamaGenerationTimeoutError,
@@ -33,10 +34,11 @@ from app.services.rag_orchestrator import (
     SAFE_INVESTIGATION_RESPONSE,
     TicketRAGNotFoundError,
     TicketRAGOrchestrationError,
+    _generate_validated_response,
     orchestrate_ticket_rag,
 )
 from app.services.rag_request_coverage import request_components
-from app.services.rag_prompt import RAGPromptTooLargeError
+from app.services.rag_prompt import InvalidRAGContextError, RAGPromptTooLargeError
 from app.services.ticket_retrieval import (
     TicketRetrievalEmbeddingError,
     TicketRetrievalIndexUnavailableError,
@@ -82,9 +84,11 @@ class FakeOllamaClient:
         self.error = error
         self.responses = list(responses or [])
         self.prompts: list[str] = []
+        self.options: list[dict[str, object]] = []
 
     async def generate(self, prompt: str, **kwargs: object):
         self.prompts.append(prompt)
+        self.options.append(kwargs)
         if self.error is not None:
             raise self.error
         response = self.responses.pop(0) if self.responses else self.response
@@ -104,6 +108,51 @@ def orchestrator_env(tmp_path):
     factory = create_session_factory(engine)
     yield factory, settings
     engine.dispose()
+
+
+@pytest.mark.parametrize("defect", [
+    "empty", "missing_mapping", "mismatched_id", "duplicate_ids",
+    "duplicate_mappings", "excluded_mapping", "malformed_id",
+])
+def test_supported_component_preflight_rejects_invalid_sources_without_ollama(orchestrator_env, defect):
+    _, settings = orchestrator_env
+    source = TicketRAGContextSource(
+        source_id="S1", chunk_id=1, document_id=1, document_filename="guide.md",
+        chunk_index=0, rank=1, similarity_score=0.9, included_in_prompt=True,
+    )
+    prompt = TicketRAGPromptPackage(
+        prompt="Verified component evidence", system_instructions="Use only evidence.",
+        user_content="Recover my password.", allowed_source_ids=["S1"], source_mappings=[source],
+        retrieval_assessment="results_available", evidence_assessment="available_for_review",
+        relevance_assessed=True, similarity_threshold_met=True,
+        max_prompt_chars=12000, prompt_char_count=27,
+    )
+    if defect == "empty":
+        prompt.allowed_source_ids = []
+        prompt.source_mappings = []
+    elif defect == "missing_mapping":
+        prompt.source_mappings = []
+    elif defect == "mismatched_id":
+        prompt.allowed_source_ids = ["S2"]
+    elif defect == "duplicate_ids":
+        prompt.allowed_source_ids = ["S1", "S1"]
+    elif defect == "duplicate_mappings":
+        prompt.source_mappings = [source, source]
+    elif defect == "excluded_mapping":
+        prompt.source_mappings = [source.model_copy(update={"included_in_prompt": False})]
+    else:
+        prompt.allowed_source_ids = ["INVALID"]
+        prompt.source_mappings = [source.model_copy(update={"source_id": "INVALID"})]
+    ollama = FakeOllamaClient()
+    attempts = []
+    with pytest.raises(InvalidRAGContextError):
+        asyncio.run(_generate_validated_response(
+            ollama, prompt, settings, attempts=attempts, request_id="R1",
+            require_citations=True, expected_answer="Use the official recovery link.",
+        ))
+    assert ollama.prompts == []
+    assert ollama.options == []
+    assert attempts == []
 
 
 def create_ticket(session, *, generated_response: str = "Previously generated draft") -> Ticket:
@@ -439,6 +488,61 @@ def test_multipart_both_supported_receive_independent_cited_drafts(orchestrator_
         assert result.request_coverage[1].retrieval.evidence_sufficient
 
 
+@pytest.mark.parametrize("invalid_kind,expected_error", [
+    ("missing", "missing_required_citations"),
+    ("paraphrase", "malformed_model_output"),
+    ("other_component", "invalid_citations"),
+])
+def test_component_correction_is_scoped_and_preserves_original_attempt(
+    orchestrator_env, monkeypatch, invalid_kind, expected_error,
+):
+    factory, settings = orchestrator_env
+    first = "Check your inbox and spam folder for the reset message."
+    second = "Reset links may expire. Request a new reset message."
+    invalid = _component_answer(
+        "Contact support to request a reset message." if invalid_kind == "paraphrase" else second,
+        [] if invalid_kind == "missing" else ["S1"] if invalid_kind == "other_component" else ["S2"],
+    )
+    valid = _component_answer(second, ["S2"])
+    ollama = FakeOllamaClient(responses=[
+        _component_evidence(first, ["S1"]), _component_answer(first, ["S1"]),
+        _component_evidence(second, ["S2"]), invalid, valid,
+    ])
+    with factory() as session:
+        ticket = _multipart_ticket(session, settings, monkeypatch)
+        ticket.description = "Which folders should I check? What if the reset link expired?"
+        rows = create_sources(session, [first, second])
+        mock_retrieval(monkeypatch, make_retrieval(rows), component_results=[
+            make_retrieval(rows[:1]), make_retrieval(rows[1:]),
+        ])
+        result = execute(session, ticket.id, settings, ollama)
+        assert result.source_references == ["S1", "S2"]
+        assert result.component_drafts[1].generated_response == second
+        assert result.original_generated_response == f"{first}\n\n{second}"
+        assert result.human_investigation_recommended is True
+        assert ticket.final_response == "Already approved final response"
+        assert len(ollama.prompts) == 5
+        assert "COMPONENT RESPONSE FORMAT CORRECTION" in ollama.prompts[-1]
+        assert "An empty source_references array is allowed" not in ollama.prompts[-1]
+        assert invalid not in ollama.prompts[-1]
+        schema = ollama.options[-1]["response_schema"]
+        assert isinstance(schema, dict)
+        assert schema["properties"]["customer_response"]["const"] == second
+        assert schema["properties"]["source_references"]["items"]["enum"] == ["S2"]
+        assert schema["properties"]["source_references"]["minItems"] == 1
+        failed, recovered = result.generation_attempts[-2:]
+        assert failed.request_id == recovered.request_id == "R2"
+        assert failed.attempt == 1 and recovered.attempt == 2
+        assert failed.raw_response == invalid and failed.validation_error == expected_error
+        assert not failed.validated
+        assert recovered.raw_response == valid and recovered.validated
+        assert json.loads(recovered.raw_response)["source_references"] == result.component_drafts[1].source_references
+        run = session.get(TicketRAGRun, result.run_id)
+        assert run.result_snapshot["generation_attempts"] == [
+            attempt.model_dump() for attempt in result.generation_attempts
+        ]
+
+
 def test_unsupported_first_component_and_combined_query_cannot_block_supported_second(
     orchestrator_env, monkeypatch,
 ):
@@ -722,6 +826,11 @@ def test_missing_citation_for_procedure_fails_and_preserves_ticket(
     assert sources == []
     assert len(ollama.prompts) == 2
     assert "RESPONSE FORMAT CORRECTION" in ollama.prompts[1]
+    attempts = run.result_snapshot["generation_attempts"]
+    assert len(attempts) == 2
+    assert all(attempt["raw_response"] == ollama.response for attempt in attempts)
+    assert all(attempt["validation_error"] == "missing_required_citations" for attempt in attempts)
+    assert all(not attempt["validated"] for attempt in attempts)
 
 
 def test_one_corrective_generation_can_recover_valid_citations(
@@ -761,6 +870,10 @@ def test_one_corrective_generation_can_recover_valid_citations(
     assert "RESPONSE FORMAT CORRECTION" in ollama.prompts[1]
     assert invalid_output not in ollama.prompts[1]
     assert source is not None and source.included_in_prompt is True
+    assert result.generation_attempts[0].raw_response == invalid_output
+    assert result.generation_attempts[0].validation_error == "missing_required_citations"
+    assert result.generation_attempts[1].raw_response == valid_output
+    assert result.generation_attempts[1].validated
 
 
 def test_clarification_only_response_may_omit_citations(orchestrator_env, monkeypatch) -> None:

@@ -9,6 +9,7 @@ import pytest
 
 from app.core.config import Settings
 from app.main import create_app
+from app.models.rag import TicketRAGRun
 from app.services.ollama_client import OllamaError
 from scripts.prepare_rag_demo import prepare_demo
 
@@ -45,7 +46,10 @@ def local_demo(tmp_path_factory):
             Path(output).write_text(json.dumps(observations, indent=2), encoding="utf-8")
 
 
-@pytest.mark.parametrize("case", CASES, ids=[case["id"] for case in CASES])
+@pytest.mark.parametrize(
+    "case", CASES + [CASES[-1], CASES[-1]],
+    ids=[case["id"] for case in CASES] + ["supported_multipart-repeat-2", "supported_multipart-repeat-3"],
+)
 def test_real_isolated_demo(local_demo, monkeypatch, case):
     client, settings, observations = local_demo
     created = client.post("/api/tickets", json={
@@ -61,6 +65,7 @@ def test_real_isolated_demo(local_demo, monkeypatch, case):
     async def record_real_generation(prompt, **kwargs):
         started = perf_counter()
         call = {"system": kwargs.get("system")}
+        call["response_schema"] = kwargs.get("response_schema")
         call["prompt"] = prompt
         calls.append(call)
         try:
@@ -144,6 +149,26 @@ def test_real_isolated_demo(local_demo, monkeypatch, case):
         assert "expired" in expired.lower() or "expire" in expired.lower()
         assert not re.search(r"\bcontact(?:ing)?\b.*\bsupport\b", expired, re.I)
         assert all(part["retrieval"]["similarity_threshold"] == 0.622269 for part in payload["request_coverage"])
+        assert len(payload["generation_attempts"]) == len([
+            output for output in outputs if "customer_response" in output
+        ])
+        with client.app.state.session_factory() as session:
+            internal_attempts = session.get(TicketRAGRun, payload["rag_run"]["id"]).result_snapshot["generation_attempts"]
+        assert len(internal_attempts) == len(payload["generation_attempts"])
+        assert all("raw_response" not in attempt for attempt in payload["generation_attempts"])
+        for attempt in internal_attempts:
+            if attempt["validated"]:
+                draft = next(
+                    part for part in payload["component_drafts"]
+                    if part["request_id"] == attempt["request_id"]
+                )
+                raw = json.loads(attempt["raw_response"])
+                assert raw["source_references"] == draft["source_references"]
+                assert raw["customer_response"] == draft["generated_response"]
+        assert all(
+            call["response_schema"]["properties"]["source_references"]["minItems"] == 1
+            for call in calls if call["response_schema"] is not None
+        )
     observation["saved_without_approval"] = True
     observation["original_model_citations_preserved"] = True
     if case["id"] in {"password", "partial"}:

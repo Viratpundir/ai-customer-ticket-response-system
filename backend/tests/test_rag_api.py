@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.main import create_app
@@ -205,7 +207,147 @@ def test_history_preserves_last_saved_result_when_latest_attempt_fails(client, m
     history = client.get(f"/api/tickets/{ticket.id}/rag-response").json()
     assert history["latest_run"]["status"] == "failed"
     assert history["latest_run"]["error_code"] == "ollama_unavailable"
+    assert len(history["latest_run"]["generation_attempts"]) == 1
+    attempt = history["latest_run"]["generation_attempts"][0]
+    assert set(attempt) == {"request_id", "attempt", "validated", "validation_error"}
+    assert history["latest_run"]["audit_persisted"] is True
+    assert attempt["validation_error"] == "ollama_unavailable"
+    assert not attempt["validated"]
     assert history["response"] == saved
+
+
+def test_failed_citation_attempts_are_available_after_restart(client, monkeypatch):
+    ticket, document, chunk = seed_ticket(client)
+    mock_retrieval(monkeypatch, retrieval_for(document, chunk))
+    saved = client.post(f"/api/tickets/{ticket.id}/generate-rag-response").json()
+    original = json.dumps({
+        "customer_response": "Restart the VPN client and retry the connection.",
+        "source_references": [],
+        "human_investigation_recommended": True,
+        "insufficient_evidence": False,
+    })
+    client.app.state.ollama_client = FakeOllamaClient(response=original)
+    failed = client.post(f"/api/tickets/{ticket.id}/generate-rag-response")
+    assert failed.status_code == 502
+    assert failed.json()["error_code"] == "missing_required_citations"
+    with TestClient(create_app(client.app.state.settings)) as restarted:
+        history = restarted.get(f"/api/tickets/{ticket.id}/rag-response").json()
+        attempts = history["latest_run"]["generation_attempts"]
+        assert len(attempts) == 2
+        assert all(set(attempt) == {"request_id", "attempt", "validated", "validation_error"} for attempt in attempts)
+        assert all(attempt["validation_error"] == "missing_required_citations" for attempt in attempts)
+        assert history["response"] == saved
+        with restarted.app.state.session_factory() as session:
+            internal = session.get(TicketRAGRun, history["latest_run"]["id"]).result_snapshot
+            assert all(attempt["raw_response"] == original for attempt in internal["generation_attempts"])
+
+
+def test_public_generation_and_history_project_only_safe_attempt_metadata(client, monkeypatch):
+    ticket, document, chunk = seed_ticket(client)
+    mock_retrieval(monkeypatch, retrieval_for(document, chunk))
+    original = json.dumps({
+        "customer_response": "Restart the client. PRIVATE_REJECTED_REPLY",
+        "source_references": [],
+        "human_investigation_recommended": False,
+        "insufficient_evidence": False,
+    })
+    correct = client.app.state.ollama_client.response
+    replies = iter([original, correct])
+
+    async def generate(prompt, **kwargs):
+        return SimpleNamespace(response=next(replies), duration_seconds=0.01)
+
+    monkeypatch.setattr(client.app.state.ollama_client, "generate", generate)
+    response = client.post(f"/api/tickets/{ticket.id}/generate-rag-response")
+    assert response.status_code == 200
+    public = response.json()
+    history = client.get(f"/api/tickets/{ticket.id}/rag-response").json()
+    for payload in [public, history["response"], history["latest_run"], history["latest_draft_run"]]:
+        assert len(payload["generation_attempts"]) == 2
+        assert all(
+            set(attempt) == {"request_id", "attempt", "validated", "validation_error"}
+            for attempt in payload["generation_attempts"]
+        )
+        assert "PRIVATE_REJECTED_REPLY" not in json.dumps(payload)
+    with client.app.state.session_factory() as session:
+        attempts = session.get(TicketRAGRun, public["rag_run"]["id"]).result_snapshot["generation_attempts"]
+        assert [attempt["raw_response"] for attempt in attempts] == [original, correct]
+        assert all("expected_answer" in attempt and attempt["allowed_source_ids"] == ["S1"] for attempt in attempts)
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["RAGGenerationAttemptPublic"]
+    assert set(schema["properties"]) == {"request_id", "attempt", "validated", "validation_error"}
+
+
+@pytest.mark.parametrize("citation_failure,failed_commits,error_type", [
+    (False, {3}, SQLAlchemyError),
+    (False, {3, 4}, SQLAlchemyError),
+    (True, set(), SQLAlchemyError),
+    (True, {3}, SQLAlchemyError),
+    (False, {3, 4}, RuntimeError),
+])
+def test_api_distinguishes_recovered_and_unpersisted_audits(
+    client, monkeypatch, citation_failure, failed_commits, error_type,
+):
+    ticket, document, chunk = seed_ticket(client)
+    mock_retrieval(monkeypatch, retrieval_for(document, chunk))
+    saved = client.post(f"/api/tickets/{ticket.id}/generate-rag-response").json()
+    current = client.get(f"/api/tickets/{ticket.id}").json()
+    approved = client.post(f"/api/tickets/{ticket.id}/final-response", json={
+        "final_response": "Previously approved final response.",
+        "replace_existing": True,
+        "expected_updated_at": current["updated_at"],
+        "expected_review_token": current["review_token"],
+    })
+    assert approved.status_code == 200
+    if citation_failure:
+        client.app.state.ollama_client.response = json.dumps({
+            "customer_response": "Restart the client.",
+            "source_references": [],
+            "human_investigation_recommended": False,
+            "insufficient_evidence": False,
+        })
+    commit = Session.commit
+    calls = 0
+
+    def failing_commit(session):
+        nonlocal calls
+        calls += 1
+        if calls in failed_commits:
+            raise error_type("Injected audit persistence failure")
+        return commit(session)
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    response = client.post(f"/api/tickets/{ticket.id}/generate-rag-response")
+    original_error = (
+        "missing_required_citations" if citation_failure else
+        "persistence_failed" if error_type is SQLAlchemyError else "rag_execution_failed"
+    )
+    recovery_commit = 3 if citation_failure else 4
+    persisted = recovery_commit not in failed_commits
+    body = response.json()
+    assert response.status_code == (502 if citation_failure and persisted else 500)
+    assert body["audit_persisted"] is persisted
+    assert body["error_code"] == (original_error if persisted else "audit_persistence_failed")
+    if persisted:
+        assert "original_error_code" not in body
+    else:
+        assert body["original_error_code"] == original_error
+        assert "not confirmed preserved" in body["detail"]
+    history = client.get(f"/api/tickets/{ticket.id}/rag-response").json()
+    assert history["response"] == saved
+    assert history["latest_run"]["status"] == ("failed" if persisted else "generating")
+    assert history["latest_run"]["audit_persisted"] == (True if persisted else None)
+    with client.app.state.session_factory() as session:
+        run = session.get(TicketRAGRun, history["latest_run"]["id"])
+        if persisted:
+            assert run.error_code == original_error
+            attempts = run.result_snapshot["generation_attempts"]
+            assert len(attempts) == (2 if citation_failure else 1)
+            assert all(attempt["raw_response"] == client.app.state.ollama_client.response for attempt in attempts)
+        else:
+            assert run.result_snapshot is None
+    retained = client.get(f"/api/tickets/{ticket.id}").json()
+    assert retained["generated_response"] == current["generated_response"]
+    assert retained["final_response"] == approved.json()["final_response"]
 
 
 def test_history_legacy_records_do_not_invent_drafts_or_citations(client, monkeypatch):
